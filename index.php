@@ -154,7 +154,7 @@ $authUser = getAuthUser();
         <div class="workspace-header-inner">
           <div>
             <h2 id="boardProjectTitle">Kanban Board</h2>
-            <p id="boardProjectDesc">TODO (Member 3 / <code>feat/m3-kanban</code>): Wire <code>board.js</code> to <code>api/columns.php</code> &amp; <code>api/tasks.php</code>.</p>
+            <p id="boardProjectDesc">Kanban workflow board and sticky note cards.</p>
           </div>
           <div class="workspace-meta">
             <span>Project Manager: <b id="boardProjectManager">&mdash;</b></span>
@@ -211,14 +211,17 @@ $authUser = getAuthUser();
     <div class="modal-backdrop" id="taskModal" style="display: none;">
       <div class="modal-card">
         <div class="modal-header">
-          <h3 id="taskModalTitle">Sticky Note Task (TODO Member 3)</h3>
+          <h3 id="taskModalTitle">Sticky Note Task</h3>
           <button type="button" class="modal-close-btn" onclick="BoardView.closeTaskModal()">&times;</button>
         </div>
         <form onsubmit="BoardView.handleSaveTask(event)">
           <input type="hidden" id="taskFormId">
           <input type="text" id="taskFormTitle" placeholder="Task Title" required style="width:100%; margin-bottom:10px; padding:10px;">
           <input type="number" step="0.05" min="0.05" id="taskFormEstimatedHours" placeholder="Estimated Hours (e.g. 10)" style="width:100%; margin-bottom:14px; padding:10px;">
-          <button type="submit" class="button primary">Save Note</button>
+          <div style="display:flex; gap:8px; justify-content:flex-end;">
+            <button type="button" id="taskDeleteBtn" class="button ghost" onclick="BoardView.handleDeleteCurrentTask()">Delete</button>
+            <button type="submit" class="button primary">Save Note</button>
+          </div>
         </form>
       </div>
     </div>
