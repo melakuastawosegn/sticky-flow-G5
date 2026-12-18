@@ -1,19 +1,39 @@
 <?php
 /**
  * StickyFlow Notification Center PHP Helper (WP-04 / Member 4)
- * Branch: feat/m4-team-alerts | Spec: docs/work-packages/Member_4_Team_Invitations_And_Notifications.pdf
- *
- * Called automatically by includes/header.php on every authenticated page render.
- * TODO (Member 4): Query `project_invitations` (JOIN `projects` WHERE recipient_email = $user['email']
- *                  AND status = 'pending') and unread `notifications` (WHERE user_id = $user['id'] AND is_read = 0)
- *                  to populate live unread badge counts and dropdown items.
+ * Reads unread notifications and pending project invitations directly via PDO for header.php.
  */
 
 function getUserNotificationsData(PDO $pdo, array $user): array {
+    $userId = (int)$user['id'];
+    $userEmail = $user['email'];
+
+    $stmtInv = $pdo->prepare("
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name
+        FROM `project_invitations` pi
+        JOIN `projects` p ON p.id = pi.project_id
+        WHERE pi.recipient_email = ? AND pi.status = 'pending'
+        ORDER BY pi.created_at DESC
+        LIMIT 1
+    ");
+    $stmtInv->execute([$userEmail]);
+    $invitation = $stmtInv->fetch();
+
+    $stmtNotif = $pdo->prepare("
+        SELECT * FROM `notifications`
+        WHERE user_id = ? AND is_read = 0
+        ORDER BY created_at DESC
+        LIMIT 8
+    ");
+    $stmtNotif->execute([$userId]);
+    $notifications = $stmtNotif->fetchAll();
+
+    $unreadCount = ($invitation ? 1 : 0) + count($notifications);
+
     return [
-        'unread_count' => 0,
-        'has_pending_invitation' => false,
-        'invitation' => null,
-        'notifications' => [],
+        'unread_count' => $unreadCount,
+        'has_pending_invitation' => (bool)$invitation,
+        'invitation' => $invitation ?: null,
+        'notifications' => $notifications,
     ];
 }
