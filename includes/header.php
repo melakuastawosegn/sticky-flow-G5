@@ -70,13 +70,6 @@ if ($currentUser && !$hideTopbar) {
             <?= $boardToolbarHtml ?>
           <?php endif; ?>
 
-          <?php if ($activePage === 'dashboard'): ?>
-            <a href="analytics.php" class="button ghost" id="dashAnalyticsBtn" title="Agile &amp; Lean Analytics">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19v-6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2Zm0 0V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v10m-6 0a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2m0 0V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z"/></svg>
-              Analytics
-            </a>
-          <?php endif; ?>
-
           <!-- Notification Bell & Popover (Member 4) -->
           <div style="position: relative;">
             <button type="button" class="bell-button <?= $notifData['unread_count'] > 0 ? 'bell-ringing' : '' ?>" id="bellBtn" title="Notifications" aria-label="Notifications">
