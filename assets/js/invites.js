@@ -1,6 +1,6 @@
 /**
  * StickyFlow Team Directory UI Interaction Helper (WP-04 / Member 4)
- * Branch: feat/m4-team-alerts | Spec: docs/work-packages/Member_4_Team_Invitations_And_Notifications.pdf
+ * Pure DOM helpers for Single/Batch toggle, role-chip fill, roster live search, and join link copy.
  */
 
 const InvitesView = {
@@ -51,6 +51,8 @@ const InvitesView = {
       }, 2000);
     }).catch(() => {
       input.select();
+      document.execCommand?.('copy');
+      window.StickyTheme?.showToast('✓ Join link selected!');
     });
   }
 };
