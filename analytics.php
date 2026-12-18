@@ -174,9 +174,10 @@ $cycleDaysList = [];
 $shippedThisWeek = 0;
 $nowTs = time();
 
-foreach ($cards as $card) {
+foreach ($cards as $idx => $card) {
     $stage = classifyColumnStage($card['column_title'] ?? '');
     $card['stage'] = $stage;
+    $cards[$idx]['stage'] = $stage;
     $stageCards[$stage][] = $card;
 
     if ($stage === 'in_progress' || $stage === 'review') {
@@ -370,7 +371,7 @@ function buildAnalyticsTimeframeSeries(
                 }
                 $updated = substr((string)($c['updated_at'] ?? $c['created_at'] ?? $todayStr), 0, 10);
                 $wipStart = !empty($c['in_progress_started_at']) ? substr((string)$c['in_progress_started_at'], 0, 10) : null;
-                $stage = $c['stage'];
+                $stage = $c['stage'] ?? classifyColumnStage($c['column_title'] ?? '');
 
                 if ($stage === 'done' && $updated <= $dayStr) {
                     $dDone++;
@@ -394,7 +395,8 @@ function buildAnalyticsTimeframeSeries(
 
     $windowStartStr = date('Y-m-d', strtotime("-" . ($days - 1) . " days"));
     foreach ($cards as $c) {
-        if ($c['stage'] === 'done') {
+        $cStage = $c['stage'] ?? classifyColumnStage($c['column_title'] ?? '');
+        if ($cStage === 'done') {
             $upd = substr((string)($c['updated_at'] ?? $c['created_at']), 0, 10);
             if ($upd >= $windowStartStr) {
                 $doneInWindow++;
