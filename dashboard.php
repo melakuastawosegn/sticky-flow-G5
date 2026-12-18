@@ -1,8 +1,8 @@
 <?php
 /**
  * StickyFlow Workspace Projects Dashboard (WP-02 / Member 2)
- * Implements FR-004 (Summary Counts), FR-005 (Guided Welcome Board),
- * FR-006 (Create Project), and FR-007 (Team-Level Project Isolation).
+ * Styled after stickyflow-plain-js editorial layout (.project-grid, .welcome-project-card, .create-project-card, .saved-project-card)
+ * Implements FR-004 (Summary Counts), FR-005 (Guided Welcome Board), FR-006 (Create Project), and FR-007 (Isolation).
  */
 
 require_once __DIR__ . '/config/database.php';
@@ -48,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtMem->execute([$newProjectId, $userId, $user['name'], $userEmail, $user['avatar_color'] ?? '#235c47']);
 
             $pdo->commit();
-            setFlash('Project created successfully with 4 default Kanban columns!', 'success');
+            setFlash('Project created with 4 Kanban columns!', 'success');
             redirect("board.php?project_id={$newProjectId}");
         } catch (Throwable $ex) {
             $pdo->rollBack();
@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare("DELETE FROM `projects` WHERE `id` = ? AND `manager_id` = ? AND `is_sample` = 0");
             $stmt->execute([$projectId, $userId]);
             if ($stmt->rowCount() > 0) {
-                setFlash('Project deleted successfully.', 'success');
+                setFlash('Project deleted.', 'success');
             } else {
                 denyAccess('403 Forbidden • Cannot Delete Project', 'Cannot delete sample boards or projects owned by another manager.', 403, 'dashboard.php', 'Back to Projects');
             }
@@ -87,6 +87,16 @@ $stmt = $pdo->prepare("
 $stmt->execute([$userId, $userEmail]);
 $projects = $stmt->fetchAll();
 
+$welcomeBoard = null;
+$savedProjects = [];
+foreach ($projects as $p) {
+    if ((int)$p['is_sample'] === 1 && $welcomeBoard === null) {
+        $welcomeBoard = $p;
+    } else {
+        $savedProjects[] = $p;
+    }
+}
+
 $totalProjects = count($projects);
 $stmtTasks = $pdo->prepare("
     SELECT COUNT(*) FROM `task_cards` WHERE `project_id` IN (
@@ -98,17 +108,17 @@ $stmtTasks = $pdo->prepare("
 $stmtTasks->execute([$userId, $userEmail]);
 $totalTasks = (int)$stmtTasks->fetchColumn();
 
-$pageTitle = 'StickyFlow • Workspace Dashboard';
+$pageTitle = 'StickyFlow — Workspace';
 $activePage = 'dashboard';
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main id="view-dashboard" class="dashboard-main main-wrap">
+<main id="view-dashboard" class="dashboard-main">
   <section class="board-heading dashboard-heading">
     <div>
       <div class="eyebrow">
-        <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
-        <span>Your Workspace</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
+        Your workspace
       </div>
       <h2>Welcome, <?= e($user['name']) ?></h2>
       <p>Choose a project or start something new.</p>
@@ -121,52 +131,79 @@ include __DIR__ . '/includes/header.php';
       </div>
       <div>
         <strong id="dashTaskCount"><?= (int)$totalTasks ?></strong>
-        <span>Total Tasks</span>
+        <span>Total tasks</span>
       </div>
     </div>
   </section>
 
-  <section class="projects-grid" id="dashboardProjectsGrid">
-    <button type="button" class="project-card new-project-card" onclick="document.getElementById('newProjectModal').style.display='flex'">
-      <div class="new-project-card-inner">
-        <div class="plus-icon-circle">
-          <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
+  <section class="project-grid" id="dashboardProjectsGrid" aria-label="Projects">
+    <?php if ($welcomeBoard): ?>
+      <a href="board.php?project_id=<?= (int)$welcomeBoard['id'] ?>" class="project-card welcome-project-card" id="open-welcome-board">
+        <div class="project-card-visual">
+          <span class="mini-note mini-note-yellow"></span>
+          <span class="mini-note mini-note-blue"></span>
+          <span class="mini-note mini-note-green"></span>
         </div>
-        <div>
-          <h3>Create new project</h3>
-          <p>Set up a fresh Kanban board for your squad</p>
+        <div class="project-card-content">
+          <span class="project-card-kicker">Get started</span>
+          <h3><?= e($welcomeBoard['title']) ?></h3>
+          <p><?= e($welcomeBoard['description'] ?: 'Open a pre-populated board and see how StickyFlow works.') ?></p>
+          <span class="project-card-link">
+            Explore sample board
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
+          </span>
         </div>
+      </a>
+    <?php endif; ?>
+
+    <button type="button" class="project-card create-project-card" id="open-project-modal" onclick="document.getElementById('newProjectModal').style.display='grid'; document.getElementById('newProjTitle').focus();">
+      <span class="create-project-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </span>
+      <div>
+        <h3>Create new project</h3>
+        <p>Set up a fresh board for your next initiative.</p>
       </div>
     </button>
 
-    <?php foreach ($projects as $p): $isSample = (int)$p['is_sample'] === 1; $isPmOwner = (int)$p['manager_id'] === $userId; ?>
-      <div class="project-card <?= $isSample ? 'welcome-project-card' : '' ?>" style="position:relative;">
-        <a href="board.php?project_id=<?= (int)$p['id'] ?>" style="text-decoration:none;color:inherit;display:block;height:100%;">
-          <div class="project-card-header">
-            <div>
-              <?php if ($isSample): ?><span class="sample-badge">Guided Sample Board</span><?php endif; ?>
-              <h3 class="project-card-title"><?= e($p['title']) ?></h3>
-            </div>
-            <span class="project-task-pill"><?= (int)($p['task_count'] ?? 0) ?> tasks</span>
+    <?php foreach ($savedProjects as $idx => $p): $isPmOwner = (int)$p['manager_id'] === $userId; ?>
+      <div class="saved-project-card-wrap">
+        <a href="board.php?project_id=<?= (int)$p['id'] ?>" class="project-card saved-project-card">
+          <div class="saved-project-top">
+            <span class="project-accent project-accent-<?= $idx % 4 ?>"></span>
+            <span class="project-task-count"><?= (int)($p['task_count'] ?? 0) ?> <?= (int)($p['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
           </div>
-          <p class="project-card-desc"><?= e($p['description'] ?: 'No description provided.') ?></p>
+          <h3><?= e($p['title']) ?></h3>
+          <p><?= e($p['description'] ?: 'No description provided.') ?></p>
 
-          <div class="project-card-footer">
-            <div class="project-card-meta">
-              <span>PM: <b><?= e($p['manager_name']) ?></b></span>
-              <?php if (!empty($p['due_date'])): ?><span>&bull; Due <?= e($p['due_date']) ?></span><?php endif; ?>
-            </div>
-            <div class="project-members-preview">
-              <span class="member-count-tag">&bull; <?= (int)($p['member_count'] ?? 1) ?> team members</span>
-            </div>
+          <div class="project-meta">
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+              <span>
+                <small>Project manager</small>
+                <?= e($p['manager_name']) ?>
+              </span>
+            </span>
+            <span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+              <span>
+                <small>Due date</small>
+                <?= e(!empty($p['due_date']) ? date('M j, Y', strtotime($p['due_date'])) : 'Flexible') ?>
+              </span>
+            </span>
           </div>
+
+          <span class="project-card-link">
+            Open project
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
+          </span>
         </a>
 
-        <?php if (!$isSample && $isPmOwner): ?>
-          <form method="POST" action="dashboard.php" onsubmit="return confirm('Delete this project board and all tasks?');" style="position:absolute;bottom:14px;right:14px;z-index:2;">
+        <?php if ($isPmOwner): ?>
+          <form method="POST" action="dashboard.php" class="project-card-delete-form" onsubmit="return confirm('Delete this project board and all tasks?');">
             <input type="hidden" name="action" value="delete_project">
             <input type="hidden" name="project_id" value="<?= (int)$p['id'] ?>">
-            <button type="submit" class="button ghost" style="height:26px;padding:0 9px;font-size:11px;color:#d9534f;" title="Delete project">Delete</button>
+            <button type="submit" class="project-card-delete-btn" title="Delete project">Delete</button>
           </form>
         <?php endif; ?>
       </div>
@@ -176,29 +213,46 @@ include __DIR__ . '/includes/header.php';
 
 <!-- MODAL: CREATE NEW PROJECT (FR-006) -->
 <div class="modal-backdrop" id="newProjectModal" style="display: none;">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3>Create New Project</h3>
-      <button type="button" class="modal-close-btn" onclick="document.getElementById('newProjectModal').style.display='none'">&times;</button>
-    </div>
+  <div class="modal project-modal" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+    <header>
+      <div>
+        <span class="modal-kicker">New workspace</span>
+        <h2 id="projectModalTitle">Create a new project</h2>
+      </div>
+      <button type="button" class="icon-button" onclick="document.getElementById('newProjectModal').style.display='none'" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
     <form method="POST" action="dashboard.php">
       <input type="hidden" name="action" value="create_project">
-      <div class="form-group" style="margin-bottom: 14px;">
-        <label for="newProjTitle" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Project Title *</label>
-        <input type="text" name="title" id="newProjTitle" placeholder="e.g. Mobile App Redesign" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
+      <div class="modal-body">
+        <label class="field full">
+          <span>Title</span>
+          <input type="text" name="title" id="newProjTitle" placeholder="e.g. Website redesign" required>
+        </label>
+        <label class="field full">
+          <span>Description</span>
+          <textarea name="description" id="newProjDesc" rows="3" placeholder="What is this project about?"></textarea>
+        </label>
+        <label class="field">
+          <span>Project manager</span>
+          <input type="text" value="<?= e($user['name']) ?>" readonly>
+        </label>
+        <label class="field">
+          <span>Due date</span>
+          <input type="date" name="due_date" id="newProjDueDate">
+        </label>
       </div>
-      <div class="form-group" style="margin-bottom: 14px;">
-        <label for="newProjDesc" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Description</label>
-        <textarea name="description" id="newProjDesc" rows="3" placeholder="Goals, scope and deliverables..." style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);"></textarea>
-      </div>
-      <div class="form-group" style="margin-bottom: 20px;">
-        <label for="newProjDueDate" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Target Delivery Date</label>
-        <input type="date" name="due_date" id="newProjDueDate" style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="button ghost" onclick="document.getElementById('newProjectModal').style.display='none'">Cancel</button>
-        <button type="submit" class="button primary">Create Board</button>
-      </div>
+      <footer class="modal-footer">
+        <span></span>
+        <div>
+          <button type="button" class="button ghost" onclick="document.getElementById('newProjectModal').style.display='none'">Cancel</button>
+          <button type="submit" class="button primary">
+            Create project
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
+          </button>
+        </div>
+      </footer>
     </form>
   </div>
 </div>

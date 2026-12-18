@@ -1,5 +1,4 @@
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap");
-@import "tailwindcss";
 
 :root {
   --bg: #f5f5f0;
@@ -27,30 +26,67 @@
   --shadow: 0 15px 40px rgba(0, 0, 0, 0.28);
 }
 
-@layer base {
-  * {
-    border-color: var(--line);
-  }
-  html {
-    background: var(--bg);
-  }
-  body {
-    min-width: 320px;
-    min-height: 100vh;
-    background: var(--bg);
-    color: var(--text);
-    font-family: "DM Sans", sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
-  }
-  button {
-    color: inherit;
-  }
+/* Base reset (plain CSS replacement for Tailwind Preflight) */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-color: var(--line);
+}
+
+html {
+  background: var(--bg);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "DM Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6, p, figure, blockquote {
+  margin: 0;
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+legend {
+  padding: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+}
+
+button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+svg {
+  display: block;
 }
 
 .app-shell {
@@ -506,11 +542,11 @@
   top: 0;
   z-index: 30;
   min-height: 76px;
-  padding: 13px clamp(18px, 3vw, 48px);
+  padding: 13px clamp(16px, 2.2vw, 36px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 28px;
+  gap: 16px;
   border-bottom: 1px solid var(--line);
   background: var(--header);
   backdrop-filter: blur(18px);
@@ -570,17 +606,17 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
   width: 100%;
 }
 .search-field {
-  width: min(270px, 26vw);
+  width: clamp(165px, 16vw, 230px);
   height: 42px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
@@ -606,21 +642,30 @@
   color: var(--muted);
   cursor: pointer;
 }
-.top-actions > select,
+.top-actions select,
+.select-dropdown,
 .field select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--muted) 50%),
     linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position:
-    calc(100% - 16px) 17px,
-    calc(100% - 12px) 17px;
+    calc(100% - 16px) 19px,
+    calc(100% - 12px) 19px;
   background-size: 4px 4px;
   background-repeat: no-repeat;
 }
-.top-actions > select {
+.top-actions select::-ms-expand,
+.select-dropdown::-ms-expand,
+.field select::-ms-expand {
+  display: none;
+}
+.top-actions select,
+.select-dropdown {
   height: 42px;
-  padding: 0 34px 0 13px;
+  padding: 0 32px 0 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
   outline: 0;
@@ -629,15 +674,18 @@
   font-size: 13px;
   cursor: pointer;
 }
+.board-toolbar-group {
+  display: contents;
+}
 .button {
   min-height: 42px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   border: 1px solid transparent;
   border-radius: 12px;
-  padding: 0 16px;
+  padding: 0 13px;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
@@ -661,6 +709,7 @@
 .button.ghost {
   background: var(--surface);
   border-color: var(--line);
+  color: var(--text);
 }
 .button.ghost:hover {
   background: var(--surface-soft);
@@ -679,6 +728,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
+  color: var(--text);
   cursor: pointer;
 }
 .icon-button:hover {
@@ -993,7 +1043,7 @@ main {
   scrollbar-color: var(--line) transparent;
 }
 .column {
-  flex: 0 0 300px;
+  flex: 0 0 272px;
   min-height: 270px;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -1294,8 +1344,9 @@ main {
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.05);
 }
 .add-column-card {
-  flex: 0 0 220px;
+  flex: 0 0 205px;
   min-height: 61px;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -1413,7 +1464,7 @@ main {
 .field textarea:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent);
-  background: var(--surface);
+  background-color: var(--surface);
 }
 .color-field {
   margin: 0;
@@ -1657,7 +1708,7 @@ main {
     order: 5;
     width: 100%;
   }
-  .top-actions > select {
+  .top-actions select {
     flex: 1;
   }
   .brand {
@@ -3197,16 +3248,91 @@ main {
   color: #f9d57a;
 }
 
-.toast {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  z-index: 200;
-  padding: 12px 18px;
-  border-radius: 12px;
-  color: #ffffff;
-  font-size: 13px;
+.auth-alert {
+  padding: 11px 14px;
+  border-radius: 11px;
+  font-size: 12px;
   font-weight: 700;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
-  max-width: 440px;
+  margin-bottom: 16px;
+}
+.auth-alert.error {
+  background: rgba(217, 83, 79, 0.12);
+  border: 1px solid rgba(217, 83, 79, 0.35);
+  color: #d9534f;
+}
+.auth-alert.info {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, transparent);
+  color: var(--primary);
+}
+[data-theme="dark"] .button.danger {
+  color: #fca5a5;
+  background: rgba(217, 83, 79, 0.14);
+  border-color: rgba(217, 83, 79, 0.32);
+}
+.saved-project-card-wrap {
+  position: relative;
+}
+.project-card-delete-form {
+  position: absolute;
+  bottom: 18px;
+  right: 18px;
+  z-index: 3;
+}
+.project-card-delete-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: #d9534f;
+  font-size: 11px;
+  font-weight: 700;
+  transition: 0.15s ease;
+}
+.project-card-delete-btn:hover {
+  background: #fff2f0;
+  border-color: #f4d4d1;
+}
+[data-theme="dark"] .project-card-delete-btn:hover {
+  background: rgba(217, 83, 79, 0.16);
+}
+.toast.toast-error > span {
+  background: #d9534f;
+}
+.column-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 11px;
+  font-weight: 700;
+}
+.card-title {
+  margin: 13px 0 6px;
+  font: 750 14px/1.35 "Manrope", sans-serif;
+  letter-spacing: -0.015em;
+  position: relative;
+  z-index: 1;
+}
+.card-desc {
+  margin: 0 0 12px;
+  color: rgba(35, 38, 33, 0.66);
+  font-size: 11.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+.field-hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
 }

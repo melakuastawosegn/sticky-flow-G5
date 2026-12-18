@@ -1,6 +1,6 @@
 /**
  * StickyFlow Global UI Helpers (No REST API / No fetch() — Pure DOM UI Chrome)
- * Handles Light/Dark theme persistence (NFR-006), bell dropdown toggle, modal backdrop close, and toast timer.
+ * Handles Light/Dark theme persistence (NFR-006), bell dropdown toggle, modal backdrop & Escape close, and toast timer.
  */
 
 const StickyTheme = {
@@ -8,12 +8,14 @@ const StickyTheme = {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('stickyflow-theme', theme);
 
-    const sunIcon = document.getElementById('sunIcon');
-    const moonIcon = document.getElementById('moonIcon');
-    if (sunIcon && moonIcon) {
-      sunIcon.style.display = theme === 'dark' ? 'block' : 'none';
-      moonIcon.style.display = theme === 'dark' ? 'none' : 'block';
-    }
+    document.querySelectorAll('[data-action="toggle-theme"], #themeToggleBtn').forEach((btn) => {
+      const sun = btn.querySelector('.icon-sun, #sunIcon');
+      const moon = btn.querySelector('.icon-moon, #moonIcon');
+      if (sun && moon) {
+        sun.style.display = theme === 'dark' ? 'block' : 'none';
+        moon.style.display = theme === 'dark' ? 'none' : 'block';
+      }
+    });
 
     if (window.AnalyticsView && typeof window.AnalyticsView.updateTheme === 'function') {
       window.AnalyticsView.updateTheme(theme === 'dark');
@@ -28,13 +30,20 @@ const StickyTheme = {
   showToast(message, isError = false) {
     const toast = document.getElementById('appToast');
     if (!toast) return;
-    toast.innerText = message;
+    toast.className = isError ? 'toast toast-error' : 'toast';
+    const iconSvg = isError
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+    toast.innerHTML = '';
+    const badge = document.createElement('span');
+    badge.innerHTML = iconSvg;
+    toast.appendChild(badge);
+    toast.appendChild(document.createTextNode(String(message)));
     toast.style.display = 'flex';
-    toast.style.background = isError ? '#d9534f' : '#1c1e1c';
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
       toast.style.display = 'none';
-    }, 3800);
+    }, 3200);
   },
 
   closeNotifDropdown() {
@@ -42,11 +51,20 @@ const StickyTheme = {
     if (dd) dd.style.display = 'none';
   },
 
+  closeAllModals() {
+    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+      if (backdrop.style.display !== 'none') {
+        backdrop.style.display = 'none';
+      }
+    });
+  },
+
   init() {
     this.applyTheme(localStorage.getItem('stickyflow-theme') || 'light');
 
-    const themeBtn = document.getElementById('themeToggleBtn');
-    if (themeBtn) themeBtn.addEventListener('click', () => this.toggleTheme());
+    document.querySelectorAll('[data-action="toggle-theme"], #themeToggleBtn').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleTheme());
+    });
 
     const bellBtn = document.getElementById('bellBtn');
     const bellDropdown = document.getElementById('bellDropdown');
@@ -68,12 +86,19 @@ const StickyTheme = {
       clearTimeout(this._toastTimer);
       this._toastTimer = setTimeout(() => {
         existingToast.style.display = 'none';
-      }, 4200);
+      }, 3600);
     }
 
-    window.addEventListener('click', (e) => {
+    window.addEventListener('mousedown', (e) => {
       if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
         e.target.style.display = 'none';
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        this.closeAllModals();
+        this.closeNotifDropdown();
       }
     });
   }

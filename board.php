@@ -1,8 +1,8 @@
 <?php
 /**
  * StickyFlow Kanban Board & 50% WIP Card Lock Engine (WP-03 / Member 3)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API).
- * Implements FR-008 (Columns), FR-009 (Sticky Tasks & Subtasks), FR-010 (Drag-and-Drop & WIP Lock),
+ * Pure Multi-Page XAMPP PHP (Zero JSON REST API) styled after stickyflow-plain-js (1).
+ * Implements FR-008 (Columns), FR-009 (Sticky Tasks & Interactive Checklist), FR-010 (Drag-and-Drop & WIP Lock),
  * FR-011 (Live Search & Priority Filter), and 50% Estimated-Time Ceiling + Warning + Force-Return.
  */
 
@@ -36,9 +36,6 @@ if (!$project) {
 }
 $isPm = (bool)$project['is_pm'];
 
-/**
- * Find the target "To do" lane for forceful returns.
- */
 function resolveTodoColumnId(PDO $pdo, int $projectId): ?int {
     $stmt = $pdo->prepare("SELECT `id`, `title` FROM `board_columns` WHERE `project_id` = ? ORDER BY `sort_order` ASC, `id` ASC");
     $stmt->execute([$projectId]);
@@ -54,9 +51,6 @@ function resolveTodoColumnId(PDO $pdo, int $projectId): ?int {
     return (int)$cols[0]['id'];
 }
 
-/**
- * Forcefully return any "In progress" cards that exceeded 50% of estimated_hours back to "To do".
- */
 function enforceWipLocks(PDO $pdo, int $projectId): array {
     $stmt = $pdo->prepare("
         SELECT t.*, c.title AS column_title,
@@ -126,9 +120,6 @@ function enforceWipLocks(PDO $pdo, int $projectId): array {
     return $returned;
 }
 
-/**
- * Determine whether current user may alter or move a card in its current stage.
- */
 function canActOnLockedCard(array $task, string $currentStage, int $userId, bool $isPm): bool {
     if ($currentStage !== 'in_progress' || $isPm) {
         return true;
@@ -137,9 +128,6 @@ function canActOnLockedCard(array $task, string $currentStage, int $userId, bool
     return $lockedById === null || $lockedById === $userId;
 }
 
-/**
- * Format duration nicely (e.g. 4.8h or 30m).
- */
 function formatHoursLabel(?float $hours): string {
     if ($hours === null) {
         return '';
@@ -150,13 +138,17 @@ function formatHoursLabel(?float $hours): string {
     return (fmod($hours, 1.0) === 0.0 ? number_format($hours, 0) : rtrim(rtrim(number_format($hours, 1), '0'), '.')) . 'h';
 }
 
-// Run 50% lock sweeper on every board request
+function formatCardDate(?string $dateStr): string {
+    if (!$dateStr) return '';
+    $ts = strtotime($dateStr);
+    return $ts ? date('M j', $ts) : $dateStr;
+}
+
 $forceReturnedTitles = enforceWipLocks($pdo, $projectId);
 if (!empty($forceReturnedTitles) && $_SERVER['REQUEST_METHOD'] === 'GET') {
     setFlash('Forceful Termination: "' . implode('", "', $forceReturnedTitles) . '" exceeded 50% of estimated time in In Progress and returned to To Do.', 'error');
 }
 
-// Handle POST Actions (PRG Pattern)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $boardRedirect = "board.php?project_id={$projectId}";
@@ -231,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $params = [$userId, $user['name']];
                 $logAct = 'card_locked';
                 $msg = "Moved \"{$task['title']}\" to {$targetCol['title']} (locked by {$user['name']})";
-                $flashMsg = "Moved to {$targetCol['title']} — locked to you for WIP tracking.";
+                $flashMsg = "Task moved to {$targetCol['title']} (WIP locked)";
             } else {
                 $lockSql = ", `locked_by_user_id` = NULL, `locked_by_name` = NULL, `in_progress_started_at` = NULL";
                 $logAct = ($currentStage === 'in_progress' && $targetStage === 'todo') ? 'card_returned_reset' : 'card_moved';
@@ -239,8 +231,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ? "Returned \"{$task['title']}\" to {$targetCol['title']} (timer reset & unlocked)"
                     : "Moved \"{$task['title']}\" to {$targetCol['title']}";
                 $flashMsg = ($logAct === 'card_returned_reset')
-                    ? 'Returned to To Do — timer reset and unlocked for the team.'
-                    : "Card moved to {$targetCol['title']}.";
+                    ? 'Returned to To Do — timer reset and unlocked for the team'
+                    : 'Task moved';
             }
 
             $stmtMove = $pdo->prepare("UPDATE `task_cards` SET `column_id` = ?{$lockSql}, `updated_at` = NOW() WHERE `id` = ?");
@@ -262,6 +254,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $tags = trim($_POST['tags'] ?? '');
         $estRaw = trim($_POST['estimated_hours'] ?? '');
         $estHours = ($estRaw !== '' && is_numeric($estRaw) && (float)$estRaw > 0) ? round((float)$estRaw, 2) : null;
+
+        // Parse structured subtasks_json from interactive checklist OR fallback subtasks_text
+        $parsedSubtasks = null;
+        if (isset($_POST['subtasks_json']) && $_POST['subtasks_json'] !== '') {
+            $decoded = json_decode($_POST['subtasks_json'], true);
+            if (is_array($decoded)) {
+                $parsedSubtasks = [];
+                foreach ($decoded as $item) {
+                    $txt = trim((string)($item['text'] ?? ''));
+                    if ($txt !== '') {
+                        $parsedSubtasks[] = ['text' => $txt, 'done' => !empty($item['done']) ? 1 : 0];
+                    }
+                }
+            }
+        }
         $subtaskLines = array_filter(array_map('trim', preg_split('/\r?\n/', $_POST['subtasks_text'] ?? '')), fn($l) => $l !== '');
 
         if (empty($title) || !$columnId) {
@@ -308,7 +315,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $sqlUp = "UPDATE `task_cards` SET `title` = ?, `description` = ?, `priority` = ?, `color` = ?, `due_date` = ?, `tags` = ?, `estimated_hours` = ?, `column_id` = ?{$lockSql}, `updated_at` = NOW() WHERE `id` = ?";
             $pdo->prepare($sqlUp)->execute(array_merge([$title, $description, $priority, $color, $dueDate, $tags, $estHours, $columnId], $lockParams, [$taskId]));
 
-            if (isset($_POST['subtasks_text'])) {
+            if ($parsedSubtasks !== null) {
+                $pdo->prepare("DELETE FROM `subtasks` WHERE `task_id` = ?")->execute([$taskId]);
+                $stmtSub = $pdo->prepare("INSERT INTO `subtasks` (`task_id`, `text`, `is_done`, `sort_order`) VALUES (?, ?, ?, ?)");
+                $order = 1;
+                foreach ($parsedSubtasks as $st) {
+                    $stmtSub->execute([$taskId, $st['text'], $st['done'], $order++]);
+                }
+            } elseif (isset($_POST['subtasks_text'])) {
                 $existingSubs = $pdo->prepare("SELECT `text`, `is_done` FROM `subtasks` WHERE `task_id` = ?");
                 $existingSubs->execute([$taskId]);
                 $doneMap = [];
@@ -327,7 +341,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $act = ($targetStage === 'in_progress') ? 'card_locked' : (($currentStage === 'in_progress' && $targetStage === 'todo') ? 'card_returned_reset' : 'card_moved');
                 logActivity($pdo, $projectId, $user['name'], $act, "Updated/moved \"{$title}\" to {$targetColTitle}");
             }
-            setFlash('Sticky note updated!', 'success');
+            setFlash('Task updated', 'success');
         } else {
             $stmtMax = $pdo->prepare("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM `task_cards` WHERE `column_id` = ?");
             $stmtMax->execute([$columnId]);
@@ -340,13 +354,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare($sqlIns)->execute([$projectId, $columnId, $title, $description, $priority, $color, $dueDate, $tags, $estHours, $lockedId, $lockedName, $nextOrder]);
             $newTaskId = (int)$pdo->lastInsertId();
 
-            $stmtSub = $pdo->prepare("INSERT INTO `subtasks` (`task_id`, `text`, `is_done`, `sort_order`) VALUES (?, ?, 0, ?)");
+            $stmtSub = $pdo->prepare("INSERT INTO `subtasks` (`task_id`, `text`, `is_done`, `sort_order`) VALUES (?, ?, ?, ?)");
             $order = 1;
-            foreach ($subtaskLines as $line) {
-                $stmtSub->execute([$newTaskId, $line, $order++]);
+            if ($parsedSubtasks !== null) {
+                foreach ($parsedSubtasks as $st) {
+                    $stmtSub->execute([$newTaskId, $st['text'], $st['done'], $order++]);
+                }
+            } else {
+                foreach ($subtaskLines as $line) {
+                    $stmtSub->execute([$newTaskId, $line, 0, $order++]);
+                }
             }
             logActivity($pdo, $projectId, $user['name'], 'card_created', "Created card \"{$title}\" in {$targetColTitle}");
-            setFlash('Sticky note created!', 'success');
+            setFlash('New task added', 'success');
         }
         redirect($boardRedirect);
     }
@@ -364,7 +384,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $pdo->prepare("DELETE FROM `task_cards` WHERE `id` = ? AND `project_id` = ?")->execute([$taskId, $projectId]);
             logActivity($pdo, $projectId, $user['name'], 'card_deleted', "Deleted card \"{$task['title']}\"");
-            setFlash('Task card deleted.', 'success');
+            setFlash('Task deleted', 'success');
         }
         redirect($boardRedirect);
     }
@@ -378,7 +398,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Fetch columns & filtered tasks for GET display
 $searchQuery = trim($_GET['search'] ?? '');
 $priorityFilter = $_GET['priority'] ?? 'all';
 
@@ -424,9 +443,13 @@ if (!empty($rawTasks)) {
 }
 
 $tasksByCol = [];
+$completedTasksCount = 0;
 $minRemainingSec = null;
 foreach ($rawTasks as $t) {
     $stage = classifyColumnStage($t['column_title'] ?? '');
+    if ($stage === 'done') {
+        $completedTasksCount++;
+    }
     $est = $t['estimated_hours'] !== null ? (float)$t['estimated_hours'] : null;
     $lockedById = $t['locked_by_user_id'] !== null ? (int)$t['locked_by_user_id'] : null;
     $elapsedSec = $t['elapsed_seconds'] !== null ? max(0, (int)$t['elapsed_seconds']) : null;
@@ -458,69 +481,76 @@ foreach ($rawTasks as $t) {
 
 ob_start();
 ?>
-<div id="boardToolbarActions" style="display:flex; align-items:center; gap:8px;">
+<div id="boardToolbarActions" class="board-toolbar-group">
   <label class="search-field">
-    <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input type="text" id="boardSearchInput" value="<?= e($searchQuery) ?>" placeholder="Search tasks or tags" oninput="BoardView.filterDom()">
+    <button type="button" id="clearSearchBtn" aria-label="Clear search" style="display:<?= $searchQuery ? 'inline-flex' : 'none' ?>" onclick="BoardView.clearSearch()">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
   </label>
 
-  <select id="boardPrioritySelect" class="select-dropdown" style="height:38px; font-size:12px;" onchange="BoardView.filterDom()">
+  <select id="boardPrioritySelect" aria-label="Filter by priority" onchange="BoardView.filterDom()">
     <option value="all" <?= $priorityFilter === 'all' ? 'selected' : '' ?>>All priorities</option>
     <option value="high" <?= $priorityFilter === 'high' ? 'selected' : '' ?>>High priority</option>
     <option value="medium" <?= $priorityFilter === 'medium' ? 'selected' : '' ?>>Medium priority</option>
     <option value="low" <?= $priorityFilter === 'low' ? 'selected' : '' ?>>Low priority</option>
   </select>
 
-  <button type="button" class="button ghost" onclick="BoardView.openAddColumnModal()" title="Add column">
-    <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/></svg>
-    <span>Add column</span>
+  <button type="button" class="button ghost desktop-action" onclick="BoardView.openAddColumnModal()" title="Add column">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/></svg>
+    Add column
   </button>
 
   <a href="team.php?project_id=<?= $projectId ?>" class="button ghost team-nav-button" title="Invite &amp; manage project team">
-    <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
     <span>Team</span>
     <span class="team-badge" id="boardMemberCountBadge"><?= (int)($project['member_count'] ?? 1) ?></span>
   </a>
 
   <a href="analytics.php?project_id=<?= $projectId ?>" class="button ghost analytics-nav-button" title="Agile &amp; Lean Analytics">
-    <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19v-6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2Zm0 0V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v10m-6 0a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2m0 0V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z"/></svg>
     <span>Analytics</span>
   </a>
 
   <button type="button" class="button primary" onclick="BoardView.openNewTaskModal()">
-    <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
-    <span>New task</span>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    New task
   </button>
 </div>
 <?php
 $boardToolbarHtml = ob_get_clean();
 
-$pageTitle = 'StickyFlow • ' . $project['title'];
+$pageTitle = 'StickyFlow — ' . $project['title'];
 $activePage = 'board';
 $activeProjectId = $projectId;
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main id="view-board" class="board-main">
-  <section class="workspace-header">
-    <div class="workspace-header-inner">
-      <div>
-        <div class="eyebrow">
-          <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/></svg>
-          <span>Active Kanban Board</span>
-        </div>
-        <h2 id="boardProjectTitle"><?= e($project['title']) ?></h2>
-        <p id="boardProjectDesc"><?= e($project['description'] ?: 'Tactile Kanban Board & Execution Workspace') ?></p>
+<main id="view-board">
+  <section class="board-heading">
+    <div>
+      <div class="eyebrow">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
+        Team workspace &bull; PM: <span id="boardProjectManager"><?= e($project['manager_name']) ?></span><?= $isPm ? ' (PM Override)' : '' ?>
       </div>
+      <h2 id="boardProjectTitle"><?= e($project['title']) ?></h2>
+      <p id="boardProjectDesc"><?= e($project['description'] ?: 'Keep the important work moving, one note at a time.') ?></p>
+    </div>
 
-      <div class="workspace-meta">
-        <span>Project Manager: <b id="boardProjectManager"><?= e($project['manager_name']) ?></b><?= $isPm ? ' <small style="color:var(--primary);">(You &bull; PM Override)</small>' : '' ?></span>
-        <a href="team.php?project_id=<?= $projectId ?>" class="button ghost">Invite Developers</a>
+    <div class="board-summary">
+      <div>
+        <strong id="summaryTotalCount"><?= count($rawTasks) ?></strong>
+        <span>Total tasks</span>
+      </div>
+      <div>
+        <strong id="summaryCompletedCount"><?= (int)$completedTasksCount ?></strong>
+        <span>Completed</span>
       </div>
     </div>
   </section>
 
-  <!-- Hidden form submitted cleanly by HTML5 Drag-and-Drop (Zero REST API) -->
+  <!-- Hidden form submitted cleanly by HTML5 Drag-and-Drop -->
   <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="moveTaskForm" style="display:none;">
     <input type="hidden" name="action" value="move_task">
     <input type="hidden" name="project_id" value="<?= $projectId ?>">
@@ -528,293 +558,317 @@ include __DIR__ . '/includes/header.php';
     <input type="hidden" name="target_column_id" id="moveTargetColId">
   </form>
 
-  <div class="kanban-board-container">
-    <div class="board" id="kanbanColumnsContainer">
-      <?php foreach ($columns as $colIdx => $col): $colId = (int)$col['id']; $colTasks = $tasksByCol[$colId] ?? []; $dotClass = $colIdx > 0 ? 'dot-' . min($colIdx, 3) : ''; ?>
-        <div class="column kanban-column" data-column-id="<?= $colId ?>">
-          <div class="column-header">
-            <div class="column-name column-title-group">
-              <span class="column-dot <?= e($dotClass) ?>"></span>
-              <h3 class="column-title"><?= e($col['title']) ?></h3>
-              <span class="count column-count"><?= count($colTasks) ?></span>
-            </div>
-            <div class="column-actions">
-              <button type="button" class="column-action-btn" title="Add task to <?= e($col['title']) ?>" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
-                <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"/></svg>
-              </button>
-              <?php if (count($columns) > 1): ?>
-                <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete column <?= e(addslashes($col['title'])) ?> and its cards?');" style="display:inline;">
-                  <input type="hidden" name="action" value="delete_column">
-                  <input type="hidden" name="column_id" value="<?= $colId ?>">
-                  <button type="submit" class="column-action-btn delete-col-btn" title="Delete column">
-                    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                  </button>
-                </form>
-              <?php endif; ?>
-            </div>
+  <section class="board" id="kanbanColumnsContainer" aria-label="Kanban board">
+    <?php foreach ($columns as $colIdx => $col): $colId = (int)$col['id']; $colTasks = $tasksByCol[$colId] ?? []; $dotClass = $colIdx > 0 ? 'dot-' . ($colIdx % 4) : ''; ?>
+      <article class="column kanban-column" data-column-id="<?= $colId ?>">
+        <header class="column-header">
+          <div class="column-name">
+            <span class="column-dot <?= e($dotClass) ?>"></span>
+            <h3><?= e($col['title']) ?></h3>
+            <span class="count column-count"><?= count($colTasks) ?></span>
           </div>
-
-          <div class="card-list column-cards-list"
-               ondragover="BoardView.handleDragOver(event)"
-               ondragleave="BoardView.handleDragLeave(event)"
-               ondrop="BoardView.handleDrop(event, <?= $colId ?>)">
-            <?php if (!empty($colTasks)): ?>
-              <?php foreach ($colTasks as $task):
-                $subtasks = $task['subtasks'];
-                $doneCount = count(array_filter($subtasks, fn($s) => $s['done']));
-                $subPct = count($subtasks) > 0 ? (int)round(($doneCount / count($subtasks)) * 100) : 0;
-                $colorClass = 'note-' . ($task['color'] ?: 'yellow');
-                $lockedOtherClass = $task['is_locked_for_user'] ? 'note-locked-other' : '';
-                $warningClass = $task['lock_state'] === 'warning' ? 'note-warning-pulse' : '';
-                $taskJson = e(json_encode([
-                    'id' => (int)$task['id'],
-                    'title' => $task['title'],
-                    'description' => $task['description'] ?? '',
-                    'column_id' => (int)$task['column_id'],
-                    'column_stage' => $task['column_stage'],
-                    'priority' => $task['priority'],
-                    'color' => $task['color'] ?? 'yellow',
-                    'due_date' => $task['due_date'] ?? '',
-                    'estimated_hours' => $task['estimated_hours'],
-                    'tags' => $task['tags'] ?? '',
-                    'subtasks' => $subtasks,
-                    'locked_by_name' => $task['locked_by_name'] ?? null,
-                    'is_locked_for_user' => $task['is_locked_for_user'],
-                    'lock_state' => $task['lock_state'],
-                    'elapsed_hours' => $task['elapsed_hours'],
-                    'lock_limit_hours' => $task['lock_limit_hours'],
-                    'remaining_lock_hours' => $task['remaining_lock_hours'],
-                ]));
-              ?>
-                <div class="note sticky-card <?= e($colorClass) ?> <?= e($lockedOtherClass) ?> <?= e($warningClass) ?>"
-                     draggable="<?= $task['is_locked_for_user'] ? 'false' : 'true' ?>"
-                     data-task-id="<?= (int)$task['id'] ?>"
-                     data-priority="<?= e($task['priority']) ?>"
-                     data-search="<?= e(strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? ''))) ?>"
-                     data-locked-for-user="<?= $task['is_locked_for_user'] ? '1' : '0' ?>"
-                     data-locked-owner="<?= e($task['locked_by_name'] ?? '') ?>"
-                     data-task="<?= $taskJson ?>"
-                     ondragstart="BoardView.handleDragStart(event, this)"
-                     ondragend="BoardView.handleDragEnd(event)"
-                     ondblclick="BoardView.openEditTaskModal(this)">
-
-                  <div class="note-top card-header">
-                    <span class="priority card-priority-badge priority-<?= e($task['priority']) ?>"><i></i><?= e(strtoupper($task['priority'])) ?></span>
-                    <div style="display:flex; align-items:center; gap:4px;">
-                      <?php if ($task['estimated_hours'] !== null): ?>
-                        <span class="card-est-pill" title="Estimated finish time (<?= e(formatHoursLabel($task['lock_limit_hours'])) ?> WIP lock cap)">Est <?= e(formatHoursLabel($task['estimated_hours'])) ?></span>
-                      <?php endif; ?>
-                      <button type="button" class="note-edit card-edit-btn" onclick="BoardView.openEditTaskModal(this.closest('.sticky-card'))" title="Edit sticky note">
-                        <svg width="13" height="13" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
-                      </button>
-                    </div>
-                  </div>
-
-                  <h4 class="card-title"><?= e($task['title']) ?></h4>
-                  <?php if (!empty($task['description'])): ?>
-                    <p class="card-desc"><?= e($task['description']) ?></p>
-                  <?php endif; ?>
-
-                  <?php if ($task['column_stage'] === 'in_progress' && !empty($task['locked_by_name'])): ?>
-                    <?php
-                      $ownerLabel = $task['locked_by_name'];
-                      if ($task['is_locked_for_user']) {
-                          $chipLabel = "🔒 Locked by {$ownerLabel}";
-                      } elseif ($isPm && (int)$task['locked_by_user_id'] !== $userId) {
-                          $chipLabel = "🔒 Owner: {$ownerLabel} (PM Override)";
-                      } else {
-                          $chipLabel = "🔒 Locked to You ({$ownerLabel})";
-                      }
-                    ?>
-                    <div class="card-lock-chip <?= $task['is_locked_for_user'] ? 'locked-other' : 'locked-self' ?>"><?= e($chipLabel) ?></div>
-
-                    <?php if ($task['lock_state'] === 'warning' && $task['lock_limit_hours'] !== null): ?>
-                      <div class="card-lock-warning" role="alert">
-                        <strong>⚠️ Force-Termination Warning</strong>
-                        <span><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?> (50% of <?= e(formatHoursLabel($task['estimated_hours'])) ?> est). Move to <b>To do</b> to reset &amp; unlock, or auto-returns in ~<?= e(formatHoursLabel($task['remaining_lock_hours'] ?? 0)) ?>.</span>
-                      </div>
-                    <?php elseif ($task['lock_state'] === 'locked' && $task['lock_limit_hours'] !== null): ?>
-                      <?php $pct = min(100, (int)round((($task['elapsed_hours'] ?? 0) / $task['lock_limit_hours']) * 100)); ?>
-                      <div class="card-lock-timer">
-                        <div class="lock-timer-meta">
-                          <span>⏱️ 50% Lock Window</span>
-                          <strong><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?></strong>
-                        </div>
-                        <div class="lock-timer-track"><i style="width:<?= $pct ?>%"></i></div>
-                      </div>
-                    <?php endif; ?>
-                  <?php elseif ($task['column_stage'] === 'todo' && (int)($task['force_terminated_count'] ?? 0) > 0): ?>
-                    <div class="card-force-returned-chip">
-                      ↩ Force-returned to To Do (<?= (int)$task['force_terminated_count'] ?>&times; exceeded 50% limit) &bull; Ready to claim
-                    </div>
-                  <?php endif; ?>
-
-                  <?php if (!empty($task['tags_list'])): ?>
-                    <div class="tags card-tags">
-                      <?php foreach ($task['tags_list'] as $tag): ?>
-                        <span class="card-tag">#<?= e($tag) ?></span>
-                      <?php endforeach; ?>
-                    </div>
-                  <?php endif; ?>
-
-                  <footer class="card-footer">
-                    <?php if (!empty($task['due_date'])): ?>
-                      <span class="card-due-date">
-                        <svg width="12" height="12" fill="none" viewBox="0 0 24 24" stroke="currentColor"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                        <span><?= e($task['due_date']) ?></span>
-                      </span>
-                    <?php else: ?>
-                      <span></span>
-                    <?php endif; ?>
-
-                    <?php if (!empty($subtasks)): ?>
-                      <span class="progress-label card-subtask-progress" title="<?= $doneCount ?> of <?= count($subtasks) ?> subtasks done">
-                        <span class="mini-progress"><i style="width:<?= $subPct ?>%"></i></span>
-                        <span><?= $doneCount ?>/<?= count($subtasks) ?></span>
-                      </span>
-                    <?php endif; ?>
-                  </footer>
-                </div>
-              <?php endforeach; ?>
-            <?php else: ?>
-              <div class="empty-column" onclick="BoardView.openNewTaskModal(<?= $colId ?>)"><span>+</span>Drop card or click to add</div>
+          <div class="column-actions">
+            <button type="button" title="Add task to <?= e($col['title']) ?>" aria-label="Add task to <?= e($col['title']) ?>" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <?php if (count($columns) > 1): ?>
+              <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete &ldquo;<?= e(addslashes($col['title'])) ?>&rdquo; and all of its tasks?');" style="display:inline;">
+                <input type="hidden" name="action" value="delete_column">
+                <input type="hidden" name="column_id" value="<?= $colId ?>">
+                <button type="submit" title="Delete column" aria-label="Delete <?= e($col['title']) ?>">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                </button>
+              </form>
             <?php endif; ?>
           </div>
-        </div>
-      <?php endforeach; ?>
+        </header>
 
-      <div class="add-column-card add-column-placeholder" onclick="BoardView.openAddColumnModal()">
-        <span>+</span>
-        <div>Add another column</div>
-      </div>
-    </div>
-  </div>
+        <div class="card-list"
+             ondragover="BoardView.handleDragOver(event)"
+             ondragleave="BoardView.handleDragLeave(event)"
+             ondrop="BoardView.handleDrop(event, <?= $colId ?>)">
+          <?php if (!empty($colTasks)): ?>
+            <?php foreach ($colTasks as $task):
+              $subtasks = $task['subtasks'];
+              $doneCount = count(array_filter($subtasks, fn($s) => $s['done']));
+              $subPct = count($subtasks) > 0 ? (int)round(($doneCount / count($subtasks)) * 100) : 0;
+              $colorClass = 'note-' . ($task['color'] ?: 'yellow');
+              $lockedOtherClass = $task['is_locked_for_user'] ? 'note-locked-other' : '';
+              $warningClass = $task['lock_state'] === 'warning' ? 'note-warning-pulse' : '';
+              $taskJson = e(json_encode([
+                  'id' => (int)$task['id'],
+                  'title' => $task['title'],
+                  'description' => $task['description'] ?? '',
+                  'column_id' => (int)$task['column_id'],
+                  'column_stage' => $task['column_stage'],
+                  'priority' => $task['priority'],
+                  'color' => $task['color'] ?? 'yellow',
+                  'due_date' => $task['due_date'] ?? '',
+                  'estimated_hours' => $task['estimated_hours'],
+                  'tags' => $task['tags'] ?? '',
+                  'subtasks' => $subtasks,
+                  'locked_by_name' => $task['locked_by_name'] ?? null,
+                  'is_locked_for_user' => $task['is_locked_for_user'],
+                  'lock_state' => $task['lock_state'],
+                  'elapsed_hours' => $task['elapsed_hours'],
+                  'lock_limit_hours' => $task['lock_limit_hours'],
+                  'remaining_lock_hours' => $task['remaining_lock_hours'],
+              ]));
+            ?>
+              <article class="note sticky-card <?= e($colorClass) ?> <?= e($lockedOtherClass) ?> <?= e($warningClass) ?>"
+                       draggable="<?= $task['is_locked_for_user'] ? 'false' : 'true' ?>"
+                       data-task-id="<?= (int)$task['id'] ?>"
+                       data-priority="<?= e($task['priority']) ?>"
+                       data-search="<?= e(strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? ''))) ?>"
+                       data-locked-for-user="<?= $task['is_locked_for_user'] ? '1' : '0' ?>"
+                       data-locked-owner="<?= e($task['locked_by_name'] ?? '') ?>"
+                       data-task="<?= $taskJson ?>"
+                       ondragstart="BoardView.handleDragStart(event, this)"
+                       ondragend="BoardView.handleDragEnd(event)"
+                       ondblclick="BoardView.openEditTaskModal(this)">
+
+                <div class="note-top">
+                  <span class="priority priority-<?= e($task['priority']) ?>"><i></i><?= e($task['priority']) ?></span>
+                  <div style="display:flex; align-items:center; gap:4px;">
+                    <?php if ($task['estimated_hours'] !== null): ?>
+                      <span class="card-est-pill" title="Estimated finish time (<?= e(formatHoursLabel($task['lock_limit_hours'])) ?> WIP lock cap)">Est <?= e(formatHoursLabel($task['estimated_hours'])) ?></span>
+                    <?php endif; ?>
+                    <button type="button" class="note-edit" onclick="event.stopPropagation(); BoardView.openEditTaskModal(this.closest('.sticky-card'))" aria-label="Edit <?= e($task['title']) ?>">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
+                    </button>
+                  </div>
+                </div>
+
+                <h4><?= e($task['title']) ?></h4>
+                <?php if (!empty($task['description'])): ?>
+                  <p><?= e($task['description']) ?></p>
+                <?php endif; ?>
+
+                <?php if ($task['column_stage'] === 'in_progress' && !empty($task['locked_by_name'])): ?>
+                  <?php
+                    $ownerLabel = $task['locked_by_name'];
+                    if ($task['is_locked_for_user']) {
+                        $chipLabel = "🔒 Locked by {$ownerLabel}";
+                    } elseif ($isPm && (int)$task['locked_by_user_id'] !== $userId) {
+                        $chipLabel = "🔒 Owner: {$ownerLabel} (PM Override)";
+                    } else {
+                        $chipLabel = "🔒 Locked to You ({$ownerLabel})";
+                    }
+                  ?>
+                  <div class="card-lock-chip <?= $task['is_locked_for_user'] ? 'locked-other' : 'locked-self' ?>"><?= e($chipLabel) ?></div>
+
+                  <?php if ($task['lock_state'] === 'warning' && $task['lock_limit_hours'] !== null): ?>
+                    <div class="card-lock-warning" role="alert">
+                      <strong>⚠️ Force-Termination Warning</strong>
+                      <span><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?> (50% of <?= e(formatHoursLabel($task['estimated_hours'])) ?> est). Move to <b>To do</b> to reset &amp; unlock, or auto-returns in ~<?= e(formatHoursLabel($task['remaining_lock_hours'] ?? 0)) ?>.</span>
+                    </div>
+                  <?php elseif ($task['lock_state'] === 'locked' && $task['lock_limit_hours'] !== null): ?>
+                    <?php $pct = min(100, (int)round((($task['elapsed_hours'] ?? 0) / $task['lock_limit_hours']) * 100)); ?>
+                    <div class="card-lock-timer">
+                      <div class="lock-timer-meta">
+                        <span>⏱️ 50% Lock Window</span>
+                        <strong><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?></strong>
+                      </div>
+                      <div class="lock-timer-track"><i style="width:<?= $pct ?>%"></i></div>
+                    </div>
+                  <?php endif; ?>
+                <?php elseif ($task['column_stage'] === 'todo' && (int)($task['force_terminated_count'] ?? 0) > 0): ?>
+                  <div class="card-force-returned-chip">
+                    ↩ Force-returned to To Do (<?= (int)$task['force_terminated_count'] ?>&times; exceeded 50% limit) &bull; Ready to claim
+                  </div>
+                <?php endif; ?>
+
+                <?php if (!empty($task['tags_list'])): ?>
+                  <div class="tags">
+                    <?php foreach ($task['tags_list'] as $tag): ?>
+                      <span><?= e($tag) ?></span>
+                    <?php endforeach; ?>
+                  </div>
+                <?php endif; ?>
+
+                <footer>
+                  <span>
+                    <?php if (!empty($task['due_date'])): ?>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+                      <?= e(formatCardDate($task['due_date'])) ?>
+                    <?php endif; ?>
+                  </span>
+
+                  <?php if (!empty($subtasks)): ?>
+                    <span class="progress-label" title="<?= $doneCount ?> of <?= count($subtasks) ?> subtasks done">
+                      <span class="mini-progress"><i style="width:<?= $subPct ?>%"></i></span>
+                      <?= $doneCount ?>/<?= count($subtasks) ?>
+                    </span>
+                  <?php endif; ?>
+                </footer>
+              </article>
+            <?php endforeach; ?>
+
+            <button type="button" class="quick-add" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+              Add task
+            </button>
+          <?php else: ?>
+            <button type="button" class="empty-column" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
+              <span>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+              </span>
+              Add your first task
+            </button>
+          <?php endif; ?>
+        </div>
+      </article>
+    <?php endforeach; ?>
+
+    <button type="button" class="add-column-card" onclick="BoardView.openAddColumnModal()">
+      <span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+      </span>
+      Add another column
+    </button>
+  </section>
 </main>
 
 <!-- MODAL: ADD COLUMN (FR-008) -->
 <div class="modal-backdrop" id="addColumnModal" style="display: none;">
-  <div class="modal-card" style="max-width:420px;">
-    <div class="modal-header">
-      <h3>Add Workflow Column</h3>
-      <button type="button" class="modal-close-btn" onclick="document.getElementById('addColumnModal').style.display='none'">&times;</button>
-    </div>
+  <div class="modal" style="max-width:440px;" role="dialog" aria-modal="true" aria-labelledby="addColModalTitle">
+    <header>
+      <div>
+        <span class="modal-kicker">Workflow lane</span>
+        <h2 id="addColModalTitle">Add another column</h2>
+      </div>
+      <button type="button" class="icon-button" onclick="document.getElementById('addColumnModal').style.display='none'" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
     <form method="POST" action="board.php?project_id=<?= $projectId ?>">
       <input type="hidden" name="action" value="add_column">
-      <div class="form-group" style="margin-bottom:16px;">
-        <label for="newColumnTitle" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Column Name *</label>
-        <input type="text" name="title" id="newColumnTitle" placeholder="e.g. Testing, Blocked, QA" required style="width:100%;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--text);">
+      <div class="modal-body" style="grid-template-columns:1fr;">
+        <label class="field full">
+          <span>Column name</span>
+          <input type="text" name="title" id="newColumnTitle" placeholder="e.g. QA Testing, Blocked" required>
+        </label>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" class="button ghost" onclick="document.getElementById('addColumnModal').style.display='none'">Cancel</button>
-        <button type="submit" class="button primary">Add Column</button>
-      </div>
+      <footer class="modal-footer">
+        <span></span>
+        <div>
+          <button type="button" class="button ghost" onclick="document.getElementById('addColumnModal').style.display='none'">Cancel</button>
+          <button type="submit" class="button primary">Add column</button>
+        </div>
+      </footer>
     </form>
   </div>
 </div>
 
-<!-- MODAL: CREATE / EDIT STICKY NOTE TASK (FR-009) -->
+<!-- MODAL: CREATE / EDIT STICKY NOTE TASK (FR-009 — Tactile Swatches & Interactive Subtasks) -->
 <div class="modal-backdrop" id="taskModal" style="display: none;">
-  <div class="modal-card">
-    <div class="modal-header">
-      <h3 id="taskModalTitle">Sticky Note Task</h3>
-      <button type="button" class="modal-close-btn" onclick="document.getElementById('taskModal').style.display='none'">&times;</button>
-    </div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+    <header>
+      <div>
+        <span class="modal-kicker" id="taskModalKicker">New note</span>
+        <h2 id="taskModalTitle">Capture a new task</h2>
+      </div>
+      <button type="button" class="icon-button" onclick="document.getElementById('taskModal').style.display='none'" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
     <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="taskSaveForm">
       <input type="hidden" name="action" value="save_task">
       <input type="hidden" name="task_id" id="taskFormId">
       <input type="hidden" name="column_id_fallback" id="taskFormColumnFallback">
+      <input type="hidden" name="subtasks_json" id="taskFormSubtasksJson">
 
-      <div class="form-group" style="margin-bottom: 12px;">
-        <label for="taskFormTitle" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Task Title *</label>
-        <input type="text" name="title" id="taskFormTitle" placeholder="e.g. Implement Little's Law" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-      </div>
+      <div class="modal-body">
+        <div id="taskModalLockInfo" class="task-modal-lock-info field full" style="display: none; margin-bottom: 0;"></div>
 
-      <div class="form-group" style="margin-bottom: 12px;">
-        <label for="taskFormDesc" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Description</label>
-        <textarea name="description" id="taskFormDesc" rows="2" placeholder="Context, requirements, and acceptance criteria..." style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);"></textarea>
-      </div>
+        <label class="field full">
+          <span>Task title</span>
+          <input type="text" name="title" id="taskFormTitle" placeholder="What needs to be done?" required>
+        </label>
 
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom: 12px;">
-        <div class="form-group">
-          <label for="taskFormColumn" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Column</label>
-          <select name="column_id" id="taskFormColumn" class="select-dropdown" style="width:100%; height:40px;">
+        <label class="field">
+          <span>Column</span>
+          <select name="column_id" id="taskFormColumn">
             <?php foreach ($columns as $c): ?>
               <option value="<?= (int)$c['id'] ?>"><?= e($c['title']) ?></option>
             <?php endforeach; ?>
           </select>
-        </div>
-        <div class="form-group">
-          <label for="taskFormPriority" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Priority</label>
-          <select name="priority" id="taskFormPriority" class="select-dropdown" style="width:100%; height:40px;">
-            <option value="low">Low Priority</option>
-            <option value="medium" selected>Medium Priority</option>
-            <option value="high">High Priority</option>
+        </label>
+
+        <label class="field">
+          <span>Priority</span>
+          <select name="priority" id="taskFormPriority">
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
           </select>
+        </label>
+
+        <fieldset class="field full color-field">
+          <legend>Note color</legend>
+          <div class="color-options">
+            <?php foreach (['yellow' => 'Sun', 'pink' => 'Rose', 'green' => 'Mint', 'blue' => 'Sky', 'purple' => 'Lilac', 'orange' => 'Peach'] as $cKey => $cLabel): ?>
+              <label title="<?= e($cLabel) ?>">
+                <input type="radio" name="color" value="<?= e($cKey) ?>" <?= $cKey === 'yellow' ? 'checked' : '' ?>>
+                <span class="swatch swatch-<?= e($cKey) ?>">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
+                </span>
+              </label>
+            <?php endforeach; ?>
+          </div>
+        </fieldset>
+
+        <label class="field">
+          <span>Due date</span>
+          <input type="date" name="due_date" id="taskFormDueDate">
+        </label>
+
+        <label class="field">
+          <span>Estimated time (hours)</span>
+          <input type="number" step="0.05" min="0.05" name="estimated_hours" id="taskFormEstimatedHours" placeholder="e.g. 10 (50% lock = 5h)">
+        </label>
+
+        <label class="field full">
+          <span>Tags</span>
+          <input type="text" name="tags" id="taskFormTags" placeholder="Design, Research, WIP">
+        </label>
+
+        <label class="field full">
+          <span>Description</span>
+          <textarea name="description" id="taskFormDesc" rows="3" placeholder="Add a little more context..."></textarea>
+        </label>
+
+        <div class="field full">
+          <span>Checklist</span>
+          <div class="subtask-list" id="subtask-list"></div>
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom: 12px;">
-        <div class="form-group">
-          <label for="taskFormColor" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Sticky Color (NFR-005)</label>
-          <select name="color" id="taskFormColor" class="select-dropdown" style="width:100%; height:40px;">
-            <option value="yellow">Yellow Note</option>
-            <option value="blue">Blue Note</option>
-            <option value="green">Green Note</option>
-            <option value="purple">Purple Note</option>
-            <option value="pink">Pink Note</option>
-            <option value="orange">Orange Note</option>
-          </select>
+      <footer class="modal-footer">
+        <button type="button" class="button danger" id="taskModalDeleteTrigger" style="display:none;" onclick="BoardView.deleteCurrentTask()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          Delete
+        </button>
+        <span id="taskModalFooterSpacer"></span>
+        <div>
+          <button type="button" class="button ghost" onclick="document.getElementById('taskModal').style.display='none'">Cancel</button>
+          <button type="submit" class="button primary">
+            Save task
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
         </div>
-        <div class="form-group">
-          <label for="taskFormDueDate" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Due Date</label>
-          <input type="date" name="due_date" id="taskFormDueDate" style="width:100%; height:40px; box-sizing:border-box; padding:8px 12px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-        </div>
-      </div>
-
-      <div id="taskModalLockInfo" class="task-modal-lock-info" style="display: none;"></div>
-
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom: 12px;">
-        <div class="form-group">
-          <label for="taskFormEstimatedHours" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Estimated Time (Hours)</label>
-          <input type="number" step="0.05" min="0.05" name="estimated_hours" id="taskFormEstimatedHours" placeholder="e.g. 10 (50% lock = 5h)" style="width:100%; height:40px; box-sizing:border-box; padding:8px 12px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-        </div>
-        <div class="form-group">
-          <label for="taskFormTags" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Tags (comma-separated)</label>
-          <input type="text" name="tags" id="taskFormTags" placeholder="Frontend, API, Sprint 1" style="width:100%; height:40px; box-sizing:border-box; padding:8px 12px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-        </div>
-      </div>
-
-      <div class="form-group" style="margin-bottom: 14px;">
-        <label for="taskFormSubtasksText" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Checklist Subtasks (one per line)</label>
-        <textarea name="subtasks_text" id="taskFormSubtasksText" rows="2" placeholder="Read card description&#10;Write acceptance tests" style="width:100%; padding:8px 12px; border-radius:10px; border:1px solid var(--line); font-size:12px; background:var(--surface); color:var(--text);"></textarea>
-      </div>
-
-      <div id="taskSubtaskToggleList" style="margin-bottom:14px;"></div>
-
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="button ghost" onclick="document.getElementById('taskModal').style.display='none'">Cancel</button>
-        <button type="submit" class="button primary">Save Note</button>
-      </div>
+      </footer>
     </form>
 
-    <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="taskDeleteForm" onsubmit="return confirm('Delete this sticky note permanently?');" style="margin-top:-36px; display:none; width:fit-content;">
+    <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="taskDeleteForm" style="display:none;">
       <input type="hidden" name="action" value="delete_task">
       <input type="hidden" name="task_id" id="taskDeleteId">
-      <button type="submit" class="button ghost" id="taskDeleteBtn" style="color:#d9534f;">Delete Card</button>
-    </form>
-
-    <!-- Hidden subtask toggle form (submitted when user checks a subtask item in modal) -->
-    <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="toggleSubtaskForm" style="display:none;">
-      <input type="hidden" name="action" value="toggle_subtask">
-      <input type="hidden" name="subtask_id" id="toggleSubId">
-      <input type="hidden" name="done" id="toggleSubDone">
     </form>
   </div>
 </div>
 
 <?php if ($minRemainingSec !== null && $minRemainingSec <= 3600): ?>
 <script>
-  // Auto-refresh cleanly after countdown expires so PHP enforceWipLocks() executes without polling APIs
   setTimeout(function() { window.location.reload(); }, <?= max(5, (int)$minRemainingSec + 2) * 1000 ?>);
 </script>
 <?php endif; ?>

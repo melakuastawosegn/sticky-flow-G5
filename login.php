@@ -81,7 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'StickyFlow • Sign In';
+$pageTitle = 'StickyFlow — Sign In';
 $hideTopbar = true;
 include __DIR__ . '/includes/header.php';
 ?>
@@ -89,94 +89,129 @@ include __DIR__ . '/includes/header.php';
 <main class="auth-page" id="view-auth">
   <?php include __DIR__ . '/includes/auth_showcase.php'; ?>
 
-  <div class="auth-panel">
-    <div class="auth-card">
-      <div class="auth-brand">
-        <div class="brand-mark" style="width:48px; height:48px;">
-          <span style="width:20px; height:3px;"></span>
-          <span style="width:20px; height:3px;"></span>
-          <span style="width:20px; height:3px;"></span>
+  <section class="auth-panel">
+    <div class="auth-mobile-top">
+      <a href="login.php" class="brand">
+        <div class="brand-mark"><span></span><span></span><span></span></div>
+        <div>
+          <h1>StickyFlow</h1>
+          <p>Ideas into action</p>
         </div>
-        <h2 id="authFormHeading">Welcome to StickyFlow</h2>
-        <p id="authFormSub">Sign in to access your Kanban workspace</p>
+      </a>
+      <button type="button" class="auth-theme" data-action="toggle-theme" aria-label="Toggle color theme">
+        <svg class="icon-sun" style="display: none;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8 8 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/></svg>
+      </button>
+    </div>
+
+    <div class="auth-form-wrap">
+      <div class="auth-form-heading">
+        <span class="auth-form-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        </span>
+        <h2 id="authFormHeading">Welcome back</h2>
+        <p id="authFormSub">Sign in to pick up right where you left off.</p>
       </div>
 
-      <div class="tabs-group" style="margin-bottom: 20px; width: 100%; justify-content: center;">
-        <a href="login.php<?= $joinId ? '?join=' . $joinId : '' ?>" class="tab-btn active" id="authTabLogin" style="text-decoration:none;text-align:center;">Sign In</a>
-        <a href="register.php<?= $joinId ? '?join=' . $joinId : '' ?>" class="tab-btn" id="authTabRegister" style="text-decoration:none;text-align:center;">Create Workspace</a>
+      <div class="auth-tabs">
+        <a href="login.php<?= $joinId ? '?join=' . $joinId : '' ?>" style="display:contents;">
+          <button type="button" class="active" id="authTabLogin">Sign in</button>
+        </a>
+        <a href="register.php<?= $joinId ? '?join=' . $joinId : '' ?>" style="display:contents;">
+          <button type="button" id="authTabRegister">Create account</button>
+        </a>
       </div>
 
       <?php if ($errorMsg): ?>
-        <div style="background:rgba(217,83,79,0.12);border:1px solid rgba(217,83,79,0.35);color:#d9534f;padding:10px 12px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:14px;">
-          <?= e($errorMsg) ?>
-        </div>
+        <div class="auth-alert error" role="alert"><?= e($errorMsg) ?></div>
       <?php endif; ?>
 
       <?php if ($recoveryNotice): ?>
-        <div id="forgotPwdStatusBox" style="background:color-mix(in srgb, var(--primary) 12%, transparent);color:var(--primary);border:1px solid color-mix(in srgb, var(--primary) 28%, transparent);padding:10px 12px;border-radius:10px;font-size:12px;font-weight:600;margin-bottom:14px;">
-          <?= e($recoveryNotice) ?>
-        </div>
+        <div class="auth-alert info" id="forgotPwdStatusBox" role="status"><?= e($recoveryNotice) ?></div>
       <?php endif; ?>
 
-      <form method="POST" action="login.php" id="authForm">
+      <form method="POST" action="login.php" class="auth-form" id="authForm">
         <input type="hidden" name="action" value="login">
         <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
         <?php if ($redirectTarget): ?><input type="hidden" name="redirect" value="<?= e($redirectTarget) ?>"><?php endif; ?>
 
-        <div class="form-group" style="margin-bottom: 14px;">
-          <label for="authEmail" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Email Address *</label>
-          <input type="email" name="email" id="authEmail" value="<?= e($submittedEmail) ?>" placeholder="alex@stickyflow.dev" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-        </div>
-
-        <div class="form-group" style="margin-bottom: 14px;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <label for="authPassword" style="font-size:12px; font-weight:700;">Password *</label>
-            <button type="button" onclick="togglePwd('authPassword', this)" style="background:transparent; border:0; color:var(--muted); font-size:11px; cursor:pointer;" id="togglePwdBtn">Show</button>
+        <label>
+          <span>Email address</span>
+          <div class="auth-input">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+            <input type="email" name="email" id="authEmail" value="<?= e($submittedEmail) ?>" placeholder="alex@stickyflow.dev" autocomplete="email" required>
           </div>
-          <input type="password" name="password" id="authPassword" placeholder="Minimum 8 characters" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
-        </div>
+        </label>
 
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; font-size: 12px;">
-          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+        <label>
+          <span>Password</span>
+          <div class="auth-input">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            <input type="password" name="password" id="authPassword" placeholder="Enter your password" autocomplete="current-password" required>
+            <button type="button" id="togglePwdBtn" onclick="togglePwd('authPassword', this)" aria-label="Show password">
+              <svg class="pwd-eye" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+              <svg class="pwd-eye-off" style="display:none;" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18M10.5 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.1 2.7M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 3.1-.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            </button>
+          </div>
+        </label>
+
+        <div class="auth-options">
+          <label class="auth-check">
             <input type="checkbox" name="keep_signed_in" id="authKeepSigned" checked>
             <span>Keep me signed in</span>
           </label>
-          <a href="#" id="forgotPwdLink" onclick="openForgotModal(); return false;" style="color: var(--primary); font-weight: 700; text-decoration: none;">Forgot password?</a>
+          <button type="button" class="text-button" id="forgotPwdLink" onclick="openForgotModal()">Forgot password?</button>
         </div>
 
-        <button type="submit" class="button primary" id="authSubmitBtn" style="width:100%; justify-content:center; height:44px;">
+        <button type="submit" class="auth-submit" id="authSubmitBtn">
           Sign in to StickyFlow
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
         </button>
       </form>
 
-      <div style="margin-top: 24px; text-align: center; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px;">
-        <span>Default demo login: <b>alex@stickyflow.dev</b> &bull; Password: <b>StickyFlow2026!</b></span>
-        <div style="margin-top: 4px;"><a href="database/setup.php" target="_blank" style="color: var(--primary); font-weight: 700;">1-Click Database Setup &amp; Seeder</a></div>
-      </div>
+      <p class="auth-switch">
+        New to StickyFlow?
+        <a href="register.php<?= $joinId ? '?join=' . $joinId : '' ?>"><button type="button">Create an account</button></a>
+      </p>
+
+      <p class="auth-disclaimer">
+        Demo login: <b>alex@stickyflow.dev</b> &bull; Password: <b>StickyFlow2026!</b> &bull;
+        <a href="database/setup.php" target="_blank" style="color:var(--primary);font-weight:700;">DB Setup</a>
+      </p>
     </div>
-  </div>
+  </section>
 </main>
 
 <!-- MODAL: PASSWORD RECOVERY WORKFLOW (FR-003) -->
 <div class="modal-backdrop" id="forgotPasswordModal" style="display: none;">
-  <div class="modal-card" style="max-width: 440px;">
-    <div class="modal-header">
-      <h3>Password Recovery</h3>
-      <button type="button" class="modal-close-btn" onclick="document.getElementById('forgotPasswordModal').style.display='none'">&times;</button>
-    </div>
+  <div class="modal" style="max-width: 450px;" role="dialog" aria-modal="true" aria-labelledby="forgotModalTitle">
+    <header>
+      <div>
+        <span class="modal-kicker">Account Security</span>
+        <h2 id="forgotModalTitle">Password recovery</h2>
+      </div>
+      <button type="button" class="icon-button" onclick="document.getElementById('forgotPasswordModal').style.display='none'" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
     <form method="POST" action="login.php" id="forgotPasswordForm">
       <input type="hidden" name="action" value="forgot_password">
-      <p style="font-size:13px; color:var(--muted); margin:0 0 14px; line-height:1.5;">
-        Enter your workspace email address and we will dispatch password recovery instructions.
-      </p>
-      <div class="form-group" style="margin-bottom: 14px;">
-        <label for="forgotPwdEmail" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Registered Email *</label>
-        <input type="email" name="recovery_email" id="forgotPwdEmail" placeholder="alex@stickyflow.dev" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
+      <div class="modal-body" style="grid-template-columns:1fr;">
+        <p style="font-size:13px; color:var(--muted); line-height:1.5;">
+          Enter your workspace email address and we will dispatch password recovery instructions.
+        </p>
+        <label class="field full">
+          <span>Registered email</span>
+          <input type="email" name="recovery_email" id="forgotPwdEmail" placeholder="alex@stickyflow.dev" required>
+        </label>
       </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="button ghost" onclick="document.getElementById('forgotPasswordModal').style.display='none'">Close</button>
-        <button type="submit" class="button primary" id="forgotPwdSubmitBtn">Send Recovery Link</button>
-      </div>
+      <footer class="modal-footer">
+        <span></span>
+        <div>
+          <button type="button" class="button ghost" onclick="document.getElementById('forgotPasswordModal').style.display='none'">Close</button>
+          <button type="submit" class="button primary" id="forgotPwdSubmitBtn">Send recovery link</button>
+        </div>
+      </footer>
     </form>
   </div>
 </div>
@@ -185,12 +220,14 @@ include __DIR__ . '/includes/header.php';
   function togglePwd(id, btn) {
     var input = document.getElementById(id);
     if (!input) return;
-    if (input.type === 'password') {
-      input.type = 'text';
-      btn.innerText = 'Hide';
-    } else {
-      input.type = 'password';
-      btn.innerText = 'Show';
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+    var eye = btn.querySelector('.pwd-eye');
+    var eyeOff = btn.querySelector('.pwd-eye-off');
+    if (eye && eyeOff) {
+      eye.style.display = showing ? 'block' : 'none';
+      eyeOff.style.display = showing ? 'none' : 'block';
     }
   }
   function openForgotModal() {
@@ -198,7 +235,7 @@ include __DIR__ . '/includes/header.php';
     var emailVal = document.getElementById('authEmail')?.value.trim() || '';
     var targetInput = document.getElementById('forgotPwdEmail');
     if (targetInput && emailVal) targetInput.value = emailVal;
-    if (modal) modal.style.display = 'flex';
+    if (modal) modal.style.display = 'grid';
   }
 </script>
 

@@ -16,7 +16,7 @@ const InvitesView = {
     const batchEmails = document.getElementById('invBatchEmails');
 
     if (actionInput) actionInput.value = isBatch ? 'invite_batch' : 'invite_single';
-    if (singleBox) singleBox.style.display = isBatch ? 'none' : 'block';
+    if (singleBox) singleBox.style.display = isBatch ? 'none' : 'flex';
     if (batchBox) batchBox.style.display = isBatch ? 'block' : 'none';
     if (btnSingle) btnSingle.classList.toggle('active', !isBatch);
     if (btnBatch) btnBatch.classList.toggle('active', isBatch);
@@ -26,14 +26,17 @@ const InvitesView = {
     if (batchEmails) batchEmails.required = isBatch;
   },
 
-  setRole(roleTitle) {
+  setRole(roleTitle, btnEl = null) {
     const roleInput = document.getElementById('invDevRole');
     if (roleInput) roleInput.value = roleTitle;
+    document.querySelectorAll('.role-chip-btn').forEach((chip) => {
+      chip.classList.toggle('selected', chip === btnEl || chip.innerText.includes(roleTitle));
+    });
   },
 
   filterRoster() {
     const q = (document.getElementById('teamSearchInput')?.value || '').trim().toLowerCase();
-    document.querySelectorAll('.roster-row').forEach((row) => {
+    document.querySelectorAll('.roster-item').forEach((row) => {
       const text = row.dataset.search || '';
       row.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
     });
@@ -41,18 +44,24 @@ const InvitesView = {
 
   copyJoinLink() {
     const input = document.getElementById('shareJoinLinkInput');
+    const btn = document.getElementById('copyJoinLinkBtn');
+    const btnText = document.getElementById('copyLinkBtnText');
     if (!input) return;
-    navigator.clipboard?.writeText(input.value).then(() => {
-      const btnText = document.getElementById('copyLinkBtnText');
+
+    const markCopied = () => {
+      if (btn) btn.classList.add('copied');
       if (btnText) btnText.innerText = 'Copied!';
-      window.StickyTheme?.showToast('✓ Join link copied to clipboard!');
+      window.StickyTheme?.showToast('Join link copied to clipboard');
       setTimeout(() => {
+        if (btn) btn.classList.remove('copied');
         if (btnText) btnText.innerText = 'Copy Link';
       }, 2000);
-    }).catch(() => {
+    };
+
+    navigator.clipboard?.writeText(input.value).then(markCopied).catch(() => {
       input.select();
       document.execCommand?.('copy');
-      window.StickyTheme?.showToast('✓ Join link selected!');
+      markCopied();
     });
   }
 };

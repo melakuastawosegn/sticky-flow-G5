@@ -1,7 +1,7 @@
 <?php
 /**
  * StickyFlow Lean & Agile Flow Analytics Engine (WP-05 / Member 5)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API).
+ * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full analytics-* design tokens in style.css.
  * Implements FR-017 (KPIs), FR-018 (Tabs & Timeframes), FR-019 (Burndown), FR-020 (Distribution, PM Notes & JSON Export).
  */
 
@@ -44,7 +44,6 @@ if (!$project) {
     denyAccess('403 Forbidden • Analytics Access Denied', 'You do not have permission to view analytics for this private board.', 403);
 }
 
-// Compute live Column Distribution counts
 $stmtCols = $pdo->prepare("
     SELECT c.id, c.title, COUNT(t.id) AS card_count
     FROM `board_columns` c
@@ -142,25 +141,25 @@ $analyticsPayload = [
 $k = $analyticsPayload['kpis'];
 $dist = $analyticsPayload['distribution'];
 
-$pageTitle = 'StickyFlow • Analytics (' . $project['title'] . ')';
+$pageTitle = 'StickyFlow — Analytics (' . $project['title'] . ')';
 $activePage = 'analytics';
 $activeProjectId = $projectId;
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main id="view-analytics" class="main-wrap">
+<main id="view-analytics" class="analytics-page-wrap">
   <div id="analyticsContent">
-    <section class="board-heading">
+    <section class="board-heading" style="padding-top:10px;">
       <div>
         <div class="eyebrow">
-          <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
-          <span>Lean &amp; Agile Flow Analytics</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+          Lean &amp; Agile Flow Analytics
         </div>
         <h2><?= e($project['title']) ?> &bull; Sprint Insights</h2>
         <p>Real-time throughput, cumulative flow, card aging and WIP balance</p>
       </div>
 
-      <div class="heading-controls" style="display:flex; align-items:center; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px;">
         <select class="select-dropdown" id="analyticsBoardSelect" onchange="window.location.href='analytics.php?project_id=' + this.value + '&timeframe=<?= $timeframe ?>'">
           <?php foreach ($accessibleProjects as $ap): ?>
             <option value="<?= (int)$ap['id'] ?>" <?= (int)$ap['id'] === $projectId ? 'selected' : '' ?>><?= e($ap['title']) ?></option>
@@ -168,8 +167,8 @@ include __DIR__ . '/includes/header.php';
         </select>
 
         <button type="button" class="button primary" onclick="AnalyticsView.exportReport()">
-          <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-          <span>Export Report</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>
+          Export Report
         </button>
       </div>
     </section>
@@ -216,17 +215,16 @@ include __DIR__ . '/includes/header.php';
 
       <div class="time-group">
         <span style="font-size:11px; font-weight:700; color:var(--muted); margin-right:4px;">Timeframe:</span>
-        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=7" class="time-btn <?= $timeframe === 7 ? 'active' : '' ?>" style="text-decoration:none;">7D</a>
-        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=14" class="time-btn <?= $timeframe === 14 ? 'active' : '' ?>" style="text-decoration:none;">14D Sprint</a>
-        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=30" class="time-btn <?= $timeframe === 30 ? 'active' : '' ?>" style="text-decoration:none;">All</a>
+        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=7" class="time-btn <?= $timeframe === 7 ? 'active' : '' ?>">7D</a>
+        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=14" class="time-btn <?= $timeframe === 14 ? 'active' : '' ?>">14D Sprint</a>
+        <a href="analytics.php?project_id=<?= $projectId ?>&timeframe=30" class="time-btn <?= $timeframe === 30 ? 'active' : '' ?>">All</a>
       </div>
     </section>
 
-    <!-- Tab Panels (Switched <200ms in AnalyticsView without API calls) -->
-    <div id="analyticsTabContainer" style="margin-top:20px;">
+    <div id="analyticsTabContainer">
       <!-- Tab 1: Burndown -->
       <div class="analytics-tab-pane" id="tabPane-burndown">
-        <div class="content-grid">
+        <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
               <div>
@@ -238,7 +236,7 @@ include __DIR__ . '/includes/header.php';
                 <span style="color:var(--primary);">&bull; Actual Remaining</span>
               </div>
             </div>
-            <div class="chart-container" style="position:relative; width:100%; height:310px;"><canvas id="burndownChartCanvas"></canvas></div>
+            <div class="chart-container"><canvas id="burndownChartCanvas"></canvas></div>
             <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font-size:12px; color:var(--muted);">
               <span>Projected Release: <b><?= e($analyticsPayload['burndown']['projected_release']) ?></b></span>
               <span>Velocity: <b><?= e($analyticsPayload['burndown']['velocity']) ?></b></span>
@@ -284,7 +282,7 @@ include __DIR__ . '/includes/header.php';
               <p>Work accumulation across columns over consecutive sprint days</p>
             </div>
           </div>
-          <div class="chart-container" style="position:relative; width:100%; height:330px;"><canvas id="cfdChartCanvas"></canvas></div>
+          <div class="chart-container" style="height:330px;"><canvas id="cfdChartCanvas"></canvas></div>
           <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line); display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; font-size:12px;">
             <div style="background:var(--surface-soft); padding:12px; border-radius:12px;"><strong>Uniform Band Width</strong><span style="color:var(--muted); display:block;">WIP band thickness remains narrow, preventing bottlenecks.</span></div>
             <div style="background:var(--surface-soft); padding:12px; border-radius:12px;"><strong>Departure Velocity</strong><span style="color:var(--muted); display:block;">Cards clear review at ~2.1 tasks/day.</span></div>
@@ -295,7 +293,7 @@ include __DIR__ . '/includes/header.php';
 
       <!-- Tab 3: Card Aging -->
       <div class="analytics-tab-pane" id="tabPane-aging" style="display:none;">
-        <div class="content-grid">
+        <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
               <div>
@@ -304,7 +302,7 @@ include __DIR__ . '/includes/header.php';
               </div>
               <div style="font-size:12px; color:var(--muted); font-weight:700;">Escalation Threshold: <b>7 Days Idle</b></div>
             </div>
-            <div class="chart-container" style="position:relative; width:100%; height:310px;"><canvas id="agingChartCanvas"></canvas></div>
+            <div class="chart-container"><canvas id="agingChartCanvas"></canvas></div>
           </div>
 
           <div class="side-stack">
@@ -322,7 +320,7 @@ include __DIR__ . '/includes/header.php';
                   <span id="blockerCardFoot" style="color:#d9534f;">Blocks #SF-108</span>
                 </div>
               </div>
-              <button type="button" id="resolveBlockerBtn" class="button primary" style="width:100%; margin-top:14px; font-size:12px; justify-content:center;" onclick="AnalyticsView.resolveBlocker()">
+              <button type="button" id="resolveBlockerBtn" class="button primary" style="width:100%; margin-top:14px; font-size:12px;" onclick="AnalyticsView.resolveBlocker()">
                 &check; Simulate Resolving Blocker
               </button>
             </div>
@@ -332,7 +330,7 @@ include __DIR__ . '/includes/header.php';
 
       <!-- Tab 4: Workload -->
       <div class="analytics-tab-pane" id="tabPane-workload" style="display:none;">
-        <div class="content-grid">
+        <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
               <div>
@@ -340,16 +338,16 @@ include __DIR__ . '/includes/header.php';
                 <p>Active WIP notes assigned vs completed throughput per squad developer</p>
               </div>
             </div>
-            <div class="chart-container" style="position:relative; width:100%; height:310px;"><canvas id="workloadChartCanvas"></canvas></div>
+            <div class="chart-container"><canvas id="workloadChartCanvas"></canvas></div>
           </div>
 
           <div class="side-stack">
             <div class="widget-card">
               <div class="widget-header"><span>Roster Throughput</span><span style="font-size:11px; color:var(--muted);">4 Developers</span></div>
-              <div class="roster-row" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--surface-soft); margin-bottom:8px;"><div><strong style="font-size:12px;">Sarah Chen</strong><div style="font-size:10px; color:var(--muted);">Frontend Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary); font-size:12px;">3 Active</span><div style="font-size:10px; color:var(--muted);">7 Shipped</div></div></div>
-              <div class="roster-row" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--surface-soft); margin-bottom:8px;"><div><strong style="font-size:12px;">David Kim</strong><div style="font-size:10px; color:var(--muted);">Backend Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary); font-size:12px;">2 Active</span><div style="font-size:10px; color:var(--muted);">6 Shipped</div></div></div>
-              <div class="roster-row" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--surface-soft); margin-bottom:8px;"><div><strong style="font-size:12px;">Elena Rostova</strong><div style="font-size:10px; color:var(--muted);">UI/UX Designer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary); font-size:12px;">2 Active</span><div style="font-size:10px; color:var(--muted);">5 Shipped</div></div></div>
-              <div class="roster-row" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--surface-soft);"><div><strong style="font-size:12px;">Devon Wright</strong><div style="font-size:10px; color:var(--muted);">Fullstack Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary); font-size:12px;">1 Active</span><div style="font-size:10px; color:var(--muted);">4 Shipped</div></div></div>
+              <div class="roster-row"><div><strong>Sarah Chen</strong><div style="font-size:10px; color:var(--muted);">Frontend Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary);">3 Active</span><div style="font-size:10px; color:var(--muted);">7 Shipped</div></div></div>
+              <div class="roster-row"><div><strong>David Kim</strong><div style="font-size:10px; color:var(--muted);">Backend Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary);">2 Active</span><div style="font-size:10px; color:var(--muted);">6 Shipped</div></div></div>
+              <div class="roster-row"><div><strong>Elena Rostova</strong><div style="font-size:10px; color:var(--muted);">UI/UX Designer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary);">2 Active</span><div style="font-size:10px; color:var(--muted);">5 Shipped</div></div></div>
+              <div class="roster-row" style="margin-bottom:0;"><div><strong>Devon Wright</strong><div style="font-size:10px; color:var(--muted);">Fullstack Engineer</div></div><div style="text-align:right;"><span style="font-weight:800; color:var(--primary);">1 Active</span><div style="font-size:10px; color:var(--muted);">4 Shipped</div></div></div>
             </div>
           </div>
         </div>

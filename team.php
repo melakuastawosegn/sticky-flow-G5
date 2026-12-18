@@ -1,7 +1,7 @@
 <?php
 /**
  * StickyFlow Team Directory & Role-Based Developer Invitations (WP-04 / Member 4)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API).
+ * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full team-* design tokens in style.css.
  * Implements FR-012 (PM RBAC 403), FR-013 (Single & Batch Invites + Role Chips),
  * FR-014 (Shareable Join Link & Searchable Filtered Directory), and NFR-010.
  */
@@ -36,9 +36,6 @@ if (!$project) {
 }
 $isPm = (bool)$project['is_pm'];
 
-/**
- * Helper to create a real invitation & notification whenever a PM invites a developer.
- */
 function dispatchInvitationRecord(PDO $pdo, array $project, array $pmUser, string $email, string $name, string $role, string $note): void {
     $avatarColors = ['#5795d6', '#5ca980', '#eeaf48', '#a575ca', '#d9534f', '#235c47'];
     $color = $avatarColors[array_rand($avatarColors)];
@@ -81,6 +78,17 @@ function dispatchInvitationRecord(PDO $pdo, array $project, array $pmUser, strin
     }
 }
 
+function resolveRoleBadgeClass(string $role): string {
+    $r = strtolower($role);
+    if (str_contains($r, 'manager') || str_contains($r, 'pm')) return 'role-pm';
+    if (str_contains($r, 'front')) return 'role-frontend';
+    if (str_contains($r, 'back')) return 'role-backend';
+    if (str_contains($r, 'ui') || str_contains($r, 'ux') || str_contains($r, 'design')) return 'role-uiux';
+    if (str_contains($r, 'qa') || str_contains($r, 'test')) return 'role-qa';
+    if (str_contains($r, 'dev')) return 'role-devops';
+    return 'role-fullstack';
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $teamRedirect = "team.php?project_id={$projectId}";
@@ -108,7 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         dispatchInvitationRecord($pdo, $project, $user, $email, $name, $role, $note);
-        setFlash("Invitation sent to {$email} as {$role}!", 'success');
+        setFlash("Invitation sent to {$email} as {$role}", 'success');
         redirect($teamRedirect);
     }
 
@@ -138,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $count++;
             }
         }
-        setFlash("Successfully sent batch invitations to {$count} developer(s)!", 'success');
+        setFlash("Sent batch invitations to {$count} developer(s)", 'success');
         redirect($teamRedirect);
     }
 
@@ -147,7 +155,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($email) {
             $pdo->prepare("UPDATE `project_invitations` SET `created_at` = NOW(), `status` = 'pending' WHERE `project_id` = ? AND `recipient_email` = ?")
                 ->execute([$projectId, $email]);
-            setFlash("Invitation reminder re-sent to {$email}.", 'success');
+            setFlash("Invitation reminder re-sent to {$email}", 'success');
         }
         redirect($teamRedirect);
     }
@@ -157,7 +165,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($memberId > 0) {
             $pdo->prepare("DELETE FROM `project_members` WHERE `id` = ? AND `project_id` = ? AND (`user_id` IS NULL OR `user_id` != ?)")
                 ->execute([$memberId, $projectId, $userId]);
-            setFlash('Team member removed.', 'success');
+            setFlash('Team member removed', 'success');
         }
         redirect($teamRedirect);
     }
@@ -186,181 +194,183 @@ $counts = $stmtCounts->fetch();
 
 $joinLink = appUrl("index.php?join={$projectId}");
 
-$pageTitle = 'StickyFlow • Team & Invitations';
+$pageTitle = 'StickyFlow — Team & Invitations';
 $activePage = 'team';
 $activeProjectId = $projectId;
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main id="view-team-invite" class="main-wrap">
-  <div id="teamInviteContent">
-    <section class="board-heading team-heading">
-      <div>
+<main id="view-team-invite" class="team-page-content">
+  <section class="team-banner-card">
+    <div class="team-banner-header">
+      <div class="team-banner-title">
         <div class="eyebrow">
-          <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-          <span>Team &amp; Access Management</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+          Team &amp; Access Management
         </div>
         <h2>Team Roster &amp; Invites &bull; <?= e($project['title']) ?></h2>
         <p>Assemble your squad, assign project roles, and track invitation responses.</p>
       </div>
 
-      <div style="display:flex; align-items:center; gap:10px;">
-        <a href="board.php?project_id=<?= $projectId ?>" class="button ghost">&larr; Board View</a>
+      <div class="pm-status-banner <?= $isPm ? 'is-pm' : '' ?>">
+        <div class="pm-icon-wrap">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </div>
+        <div>
+          <strong><?= $isPm ? 'Project Manager (Full Control)' : 'Team Contributor (Read-Only)' ?></strong>
+          <span><?= $isPm ? 'You can invite new collaborators, resend offers, and manage the squad.' : 'Only ' . e($project['manager_name']) . ' can add or remove board collaborators (FR-012).' ?></span>
+        </div>
       </div>
-    </section>
+    </div>
+  </section>
 
-    <section class="kpi-grid team-summary-grid">
-      <div class="kpi-card">
-        <div class="kpi-top"><span>Total Team Members</span><span class="kpi-dot" style="background:#5795d6;"></span></div>
-        <div class="kpi-val"><?= (int)($counts['total'] ?? 0) ?></div>
-        <div class="kpi-sub">Assigned to this project</div>
+  <section class="team-metrics-row">
+    <div class="team-metric-card">
+      <span>Total Team Members</span>
+      <strong><?= (int)($counts['total'] ?? 0) ?></strong>
+    </div>
+    <div class="team-metric-card">
+      <span>Active Developers</span>
+      <strong><?= (int)($counts['active_count'] ?? 0) ?></strong>
+    </div>
+    <div class="team-metric-card">
+      <span>Pending Invites</span>
+      <strong><?= (int)($counts['pending_count'] ?? 0) ?></strong>
+    </div>
+    <div class="team-metric-card">
+      <span>Target Delivery</span>
+      <strong style="font-size:20px;"><?= e(!empty($project['due_date']) ? date('M j, Y', strtotime($project['due_date'])) : 'Feb 28, 2027') ?></strong>
+    </div>
+  </section>
+
+  <div class="team-content-grid">
+    <!-- Left: Dispatch Developer Invitations (PM Only per FR-012) -->
+    <div class="team-card">
+      <div class="team-card-header">
+        <div>
+          <h3>Dispatch Developer Invitations</h3>
+          <p><?= $isPm ? 'Invite engineers and designers to join your Kanban workspace.' : 'Project Manager permissions required to invite or remove members.' ?></p>
+        </div>
       </div>
 
-      <div class="kpi-card">
-        <div class="kpi-top"><span>Active Developers</span><span class="kpi-dot" style="background:#5ca980;"></span></div>
-        <div class="kpi-val"><?= (int)($counts['active_count'] ?? 0) ?></div>
-        <div class="kpi-sub">Collaborating on board</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-top"><span>Pending Invites</span><span class="kpi-dot" style="background:#eeaf48;"></span></div>
-        <div class="kpi-val"><?= (int)($counts['pending_count'] ?? 0) ?></div>
-        <div class="kpi-sub">Awaiting response</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-top"><span>Target Delivery Date</span><span class="kpi-dot" style="background:#a575ca;"></span></div>
-        <div class="kpi-val" style="font-size:22px; padding-top:6px;"><?= e($project['due_date'] ?: '2027-02-28') ?></div>
-        <div class="kpi-sub">Sprint release deadline</div>
-      </div>
-    </section>
-
-    <div class="content-grid" style="grid-template-columns: 1.15fr 1fr; margin-top:20px;">
-      <!-- Left: Dispatch Developer Invitations (PM Only per FR-012) -->
-      <div class="panel-card">
-        <div class="panel-header">
-          <div>
-            <h3>
-              <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
-              <span>Dispatch Developer Invitations</span>
-            </h3>
-            <p><?= $isPm ? 'Invite engineers and designers to join your Kanban workspace' : 'Project Manager permissions required to invite or remove members (FR-012).' ?></p>
-          </div>
-
-          <?php if ($isPm): ?>
-            <div class="time-group">
-              <button type="button" id="modeBtnSingle" class="time-btn active" onclick="InvitesView.setMode('single')">Single Developer</button>
-              <button type="button" id="modeBtnBatch" class="time-btn" onclick="InvitesView.setMode('batch')">Batch / Multiple</button>
-            </div>
-          <?php endif; ?>
+      <?php if ($isPm): ?>
+        <div class="team-mode-tabs">
+          <button type="button" id="modeBtnSingle" class="active" onclick="InvitesView.setMode('single')">Single Developer</button>
+          <button type="button" id="modeBtnBatch" onclick="InvitesView.setMode('batch')">Batch / Multiple</button>
         </div>
 
-        <div class="share-link-box" style="background:var(--surface-soft); padding:12px 16px; border-radius:14px; border:1px solid var(--line); margin-bottom:20px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-size:11px; font-weight:800; text-transform:uppercase; color:var(--muted); letter-spacing:0.06em;">Quick Shareable Join Link</span>
-            <button type="button" class="button ghost" style="height:28px; padding:0 10px; font-size:11px;" onclick="InvitesView.copyJoinLink()">
-              <span id="copyLinkBtnText">Copy Link</span>
-            </button>
+        <form method="POST" action="team.php?project_id=<?= $projectId ?>" id="inviteDispatchForm" class="invite-form">
+          <input type="hidden" name="action" id="inviteFormAction" value="invite_single">
+          <input type="hidden" name="project_id" value="<?= $projectId ?>">
+
+          <div id="inviteSingleFields" style="display:flex; flex-direction:column; gap:14px;">
+            <label class="field">
+              <span>Developer Name *</span>
+              <input type="text" name="name" id="invDevName" placeholder="e.g. Sarah Chen" required>
+            </label>
+
+            <label class="field">
+              <span>Developer Email Address *</span>
+              <input type="email" name="email" id="invDevEmail" placeholder="sarah@stickyflow.dev" required>
+            </label>
           </div>
-          <input type="text" id="shareJoinLinkInput" readonly value="<?= e($joinLink) ?>" style="width:100%; font-size:12px; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:6px 10px; color:var(--muted); outline:none;" onclick="this.select()">
+
+          <div id="inviteBatchFields" style="display:none;">
+            <label class="field">
+              <span>Developer Email Addresses (comma or line separated) *</span>
+              <textarea name="batch_emails" id="invBatchEmails" rows="4" placeholder="sarah@stickyflow.dev&#10;david@stickyflow.dev&#10;elena@stickyflow.dev" style="font-family:monospace;"></textarea>
+            </label>
+          </div>
+
+          <div class="field">
+            <span>Assigned Role</span>
+            <input type="text" name="role" id="invDevRole" value="Frontend Engineer" required>
+            <div class="role-chips-box">
+              <span class="role-chips-label">Quick Roles:</span>
+              <div class="role-chips-list">
+                <?php foreach (['Frontend Engineer', 'Backend Engineer', 'UI/UX Designer', 'Fullstack Engineer', 'QA Engineer'] as $rChip): ?>
+                  <button type="button" class="role-chip-btn <?= $rChip === 'Frontend Engineer' ? 'selected' : '' ?>" onclick="InvitesView.setRole('<?= e($rChip) ?>', this)">+ <?= e($rChip) ?></button>
+                <?php endforeach; ?>
+              </div>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>Personal Note from PM (Optional)</span>
+            <textarea name="note" id="invDevNote" rows="2" placeholder="Hey! We'd love your skills to help drive the sprint release forward..."></textarea>
+          </label>
+
+          <button type="submit" class="button primary" style="width:100%;">
+            Send Developer Invitation
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
+          </button>
+        </form>
+      <?php else: ?>
+        <div class="auth-alert info" style="margin-bottom:0;">
+          <strong>Contributor Access View (FR-012):</strong> Only the Project Manager (<b><?= e($project['manager_name']) ?></b>) may send invitations or remove collaborators.
         </div>
+      <?php endif; ?>
 
-        <?php if ($isPm): ?>
-          <form method="POST" action="team.php?project_id=<?= $projectId ?>" id="inviteDispatchForm">
-            <input type="hidden" name="action" id="inviteFormAction" value="invite_single">
-            <input type="hidden" name="project_id" value="<?= $projectId ?>">
+      <div class="invite-link-box">
+        <div class="invite-link-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          Quick Shareable Join Link
+        </div>
+        <div class="invite-link-input-group">
+          <input type="text" id="shareJoinLinkInput" readonly value="<?= e($joinLink) ?>" onclick="this.select()">
+          <button type="button" class="copy-link-btn" id="copyJoinLinkBtn" onclick="InvitesView.copyJoinLink()">
+            <span id="copyLinkBtnText">Copy Link</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
-            <div id="inviteSingleFields">
-              <div class="form-group" style="margin-bottom:14px;">
-                <label for="invDevName" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Developer Name *</label>
-                <input type="text" name="name" id="invDevName" placeholder="e.g. Sarah Chen" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:13px;">
-              </div>
-
-              <div class="form-group" style="margin-bottom:14px;">
-                <label for="invDevEmail" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Developer Email Address *</label>
-                <input type="email" name="email" id="invDevEmail" placeholder="sarah@stickyflow.dev" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:13px;">
-              </div>
-            </div>
-
-            <div id="inviteBatchFields" style="display:none;">
-              <div class="form-group" style="margin-bottom:14px;">
-                <label for="invBatchEmails" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Developer Email Addresses (comma or line separated) *</label>
-                <textarea name="batch_emails" id="invBatchEmails" rows="4" placeholder="sarah@stickyflow.dev&#10;david@stickyflow.dev&#10;elena@stickyflow.dev" style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:13px; font-family:monospace;"></textarea>
-              </div>
-            </div>
-
-            <div class="form-group" style="margin-bottom:14px;">
-              <label for="invDevRole" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Assigned Role</label>
-              <input type="text" name="role" id="invDevRole" value="Frontend Engineer" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:13px;">
-
-              <div class="role-suggestion-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
-                <span class="role-chip" onclick="InvitesView.setRole('Frontend Engineer')">+ Frontend Engineer</span>
-                <span class="role-chip" onclick="InvitesView.setRole('Backend Engineer')">+ Backend Engineer</span>
-                <span class="role-chip" onclick="InvitesView.setRole('UI/UX Designer')">+ UI/UX Designer</span>
-                <span class="role-chip" onclick="InvitesView.setRole('Fullstack Engineer')">+ Fullstack Engineer</span>
-                <span class="role-chip" onclick="InvitesView.setRole('QA Engineer')">+ QA Engineer</span>
-              </div>
-            </div>
-
-            <div class="form-group" style="margin-bottom:18px;">
-              <label for="invDevNote" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Personal Note from PM (Optional)</label>
-              <textarea name="note" id="invDevNote" rows="2" placeholder="Hey! We'd love your skills to help drive the sprint release forward..." style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:13px;"></textarea>
-            </div>
-
-            <button type="submit" class="button primary" style="width:100%; justify-content:center; height:42px;">
-              <span>Send Developer Invitation</span>
-            </button>
-          </form>
-        <?php else: ?>
-          <div style="background:rgba(178,126,30,0.12);border:1px solid rgba(178,126,30,0.35);padding:16px;border-radius:12px;font-size:13px;color:var(--text);line-height:1.5;">
-            <strong>Contributor Access View (FR-012):</strong> You are signed in as a Team Contributor on this board. Only the Project Manager (<b><?= e($project['manager_name']) ?></b>) may send invitations or remove collaborators.
-          </div>
-        <?php endif; ?>
+    <!-- Right: Team Directory & Invites Panel -->
+    <div class="team-card">
+      <div class="team-card-header">
+        <div>
+          <h3>Team Directory &amp; Invites</h3>
+          <p>Roster of active developers and outstanding invites</p>
+        </div>
       </div>
 
-      <!-- Right: Team Directory & Invites Panel -->
-      <div class="panel-card">
-        <div class="panel-header">
-          <div>
-            <h3><span>Team Directory &amp; Invites</span></h3>
-            <p>Roster of active developers and outstanding invites</p>
-          </div>
-
-          <div class="time-group">
-            <a href="team.php?project_id=<?= $projectId ?>&status=all" class="time-btn <?= $statusFilter === 'all' ? 'active' : '' ?>" style="text-decoration:none;">All</a>
-            <a href="team.php?project_id=<?= $projectId ?>&status=active" class="time-btn <?= $statusFilter === 'active' ? 'active' : '' ?>" style="text-decoration:none;">Active</a>
-            <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="time-btn <?= $statusFilter === 'pending' ? 'active' : '' ?>" style="text-decoration:none;">Pending</a>
-          </div>
+      <div class="roster-toolbar">
+        <div class="roster-search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <input type="text" id="teamSearchInput" placeholder="Search team by name, email or role..." oninput="InvitesView.filterRoster()">
         </div>
 
-        <div style="margin-bottom:14px;">
-          <input type="text" id="teamSearchInput" placeholder="Search team by name, email or role..." oninput="InvitesView.filterRoster()" style="width:100%; padding:8px 12px; border-radius:10px; border:1px solid var(--line); background:var(--surface); color:var(--text); font-size:12px;">
+        <div class="roster-filters">
+          <a href="team.php?project_id=<?= $projectId ?>&status=all" class="roster-filter-btn <?= $statusFilter === 'all' ? 'active' : '' ?>">All</a>
+          <a href="team.php?project_id=<?= $projectId ?>&status=active" class="roster-filter-btn <?= $statusFilter === 'active' ? 'active' : '' ?>">Active</a>
+          <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="roster-filter-btn <?= $statusFilter === 'pending' ? 'active' : '' ?>">Pending</a>
         </div>
+      </div>
 
-        <div class="team-roster-list" style="display:flex; flex-direction:column; gap:8px; max-height:440px; overflow-y:auto; padding-right:4px;">
-          <?php if (!empty($members)): ?>
-            <?php foreach ($members as $m): $isActive = $m['status'] === 'active'; ?>
-              <div class="roster-row" data-search="<?= e(strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'])) ?>" style="display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface-soft);">
-                <div class="roster-info" style="display:flex; align-items:center; gap:10px;">
-                  <div class="roster-avatar" style="width:30px; height:30px; border-radius:50%; background:<?= e($m['avatar_color'] ?: '#5795d6') ?>; color:#fff; display:grid; place-items:center; font-size:11px; font-weight:800;">
-                    <?= e(strtoupper(substr($m['name'] ?: 'D', 0, 1))) ?>
-                  </div>
-                  <div>
-                    <strong style="font-size:13px; color:var(--text);"><?= e($m['name']) ?></strong>
-                    <div style="font-size:11px; color:var(--muted);"><?= e($m['role']) ?> &bull; <small><?= e($m['email']) ?></small></div>
-                  </div>
+      <div class="roster-list">
+        <?php if (!empty($members)): ?>
+          <?php foreach ($members as $m): $isActive = $m['status'] === 'active'; $roleCls = resolveRoleBadgeClass($m['role']); ?>
+            <div class="roster-item" data-search="<?= e(strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'])) ?>">
+              <div class="roster-user-info">
+                <div class="dev-avatar" style="background:<?= e($m['avatar_color'] ?: '#5795d6') ?>;">
+                  <?= e(strtoupper(substr($m['name'] ?: 'D', 0, 1))) ?>
                 </div>
+                <div class="roster-user-text">
+                  <h4><?= e($m['name']) ?></h4>
+                  <p><?= e($m['email']) ?></p>
+                </div>
+              </div>
 
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span style="font-size:10px; font-weight:800; padding:2px 8px; border-radius:99px; text-transform:uppercase; <?= $isActive ? 'background:#c3edd0; color:#153e24;' : 'background:#f9e89a; color:#5c4a04;' ?>">
-                    <?= e($m['status']) ?>
-                  </span>
+              <div class="roster-badges">
+                <span class="role-badge <?= e($roleCls) ?>"><?= e($m['role']) ?></span>
+                <span class="status-badge <?= $isActive ? 'status-active' : 'status-pending' ?>"><?= e($m['status']) ?></span>
 
+                <div class="roster-actions">
                   <?php if ($isPm && !$isActive): ?>
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" style="display:inline;">
                       <input type="hidden" name="action" value="resend_invite">
                       <input type="hidden" name="email" value="<?= e($m['email']) ?>">
-                      <button type="submit" class="button ghost" style="height:26px; padding:0 8px; font-size:10px;" title="Resend invitation">Resend</button>
+                      <button type="submit" class="roster-btn" title="Resend invitation">Resend</button>
                     </form>
                   <?php endif; ?>
 
@@ -368,16 +378,16 @@ include __DIR__ . '/includes/header.php';
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Remove <?= e(addslashes($m['name'])) ?> from project?');" style="display:inline;">
                       <input type="hidden" name="action" value="remove_member">
                       <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
-                      <button type="submit" class="button ghost" style="height:26px; width:26px; padding:0; justify-content:center; color:#d9534f;" title="Remove member">&times;</button>
+                      <button type="submit" class="roster-btn danger-text" title="Remove member">&times;</button>
                     </form>
                   <?php endif; ?>
                 </div>
               </div>
-            <?php endforeach; ?>
-          <?php else: ?>
-            <div style="text-align:center; padding:30px; color:var(--muted); font-size:13px;">No team members found matching your filter.</div>
-          <?php endif; ?>
-        </div>
+            </div>
+          <?php endforeach; ?>
+        <?php else: ?>
+          <div class="roster-empty">No team members found matching your filter.</div>
+        <?php endif; ?>
       </div>
     </div>
   </div>

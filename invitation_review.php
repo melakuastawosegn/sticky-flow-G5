@@ -1,7 +1,7 @@
 <?php
 /**
  * StickyFlow Invitation Review & Response Page (WP-04 / Member 4)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API).
+ * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full invitation-* editorial CSS tokens.
  * Implements FR-014 (?join= deep-link onboarding), FR-015 (Bell Alert & Demo Trigger), & FR-016 (Accept / Reject).
  */
 
@@ -30,14 +30,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     VALUES (?, 1, 'Alex Morgan', ?, 'Frontend Engineer', '3 Months', '6 Bi-weekly Sprints', '2026-11-20', '2027-02-28', 'Hey! We really need your skills to polish the sticky-note drag-and-drop feel!', 'pending')
                 ")->execute([$projId, $userEmail]);
             }
-            setFlash('Demo invitation triggered! Check the notification bell or review below.', 'success');
+            setFlash('Demo invitation triggered! Review below or via the bell.', 'success');
         }
         redirect('invitation_review.php');
     }
 
     if ($action === 'mark_notifications_read') {
         $pdo->prepare("UPDATE `notifications` SET `is_read` = 1 WHERE `user_id` = ?")->execute([$userId]);
-        setFlash('Alerts marked as read.', 'success');
+        setFlash('Alerts marked as read', 'success');
         redirect($referer ?: 'dashboard.php');
     }
 
@@ -80,7 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute([$userId, $projectId]);
 
             $pdo->commit();
-            setFlash('Welcome aboard! You accepted the invitation and joined the project board.', 'success');
+            setFlash('Welcome aboard! Joined the project team', 'success');
             redirect("board.php?project_id={$projectId}");
         } catch (Throwable $ex) {
             $pdo->rollBack();
@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("UPDATE `project_invitations` SET `status` = 'rejected' WHERE `id` = ?")->execute([$invitationId]);
         }
         $pdo->prepare("UPDATE `notifications` SET `is_read` = 1 WHERE `user_id` = ?")->execute([$userId]);
-        setFlash('You declined the project invitation.', 'success');
+        setFlash('Invitation declined', 'success');
         redirect('dashboard.php');
     }
 }
@@ -145,91 +145,87 @@ if ($invId > 0) {
     $invitation = $stmt->fetch();
 }
 
-$pageTitle = 'StickyFlow • Review Invitation';
+$pageTitle = 'StickyFlow — Review Invitation';
 $activePage = 'review';
 $activeProjectId = $invitation ? (int)$invitation['project_id'] : null;
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main id="view-invitation-review" class="main-wrap">
-  <div class="invitation-review-wrap" id="invitationReviewContainer">
+<main id="view-invitation-review">
+  <div class="invitation-page-container" id="invitationReviewContainer">
     <?php if ($invitation): ?>
-      <div class="invitation-review-card">
-        <div class="invitation-review-header">
-          <div class="invitation-badge">
-            <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--primary);"></span>
-            <span>Pending Invitation</span>
+      <div class="invitation-hero-card">
+        <div class="invitation-hero-top">
+          <div class="invitation-hero-title">
+            <div class="eyebrow">Workspace Invitation</div>
+            <h2><?= e($invitation['project_title']) ?></h2>
+            <p>Invited by <?= e($invitation['manager_name']) ?> (Project Manager) &bull; Role: <?= e($invitation['role']) ?></p>
           </div>
-          <h2><?= e($invitation['project_title']) ?></h2>
-          <div class="invitation-meta-bar">
-            <span>Invited by: <b><?= e($invitation['manager_name']) ?></b> (Project Manager)</span>
-            <span>&bull;</span>
-            <span>Role: <b><?= e($invitation['role']) ?></b></span>
-          </div>
-
-          <div class="invitation-desc-box">
-            <span>Project Overview &amp; Description</span>
-            <p><?= e($invitation['project_description'] ?: 'No project description provided.') ?></p>
-          </div>
+          <span class="status-badge status-pending">Pending Offer</span>
         </div>
 
-        <div class="invitation-grid">
-          <div class="invitation-info-card">
-            <div>
-              <div class="eyebrow" style="margin-bottom:6px;">Project Duration</div>
-              <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['duration'] ?: '3 Months') ?></div>
-              <p style="margin:4px 0 0; color:var(--muted); font-size:12px;"><?= e($invitation['sprints'] ?: '6 Bi-weekly Sprints') ?></p>
-            </div>
-            <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:4px;">
-              <div style="display:flex; justify-content:space-between; color:var(--muted);">
-                <span>Kickoff:</span> <strong style="color:var(--text);"><?= e($invitation['start_date'] ?: date('Y-m-d')) ?></strong>
-              </div>
-              <div style="display:flex; justify-content:space-between; color:var(--muted);">
-                <span>Target Release:</span> <strong style="color:var(--text);"><?= e($invitation['due_date'] ?: '2027-02-28') ?></strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="invitation-info-card">
-            <div>
-              <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role</div>
-              <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['role']) ?></div>
-              <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Core Team Contributor</p>
-            </div>
-            <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:3px; color:var(--muted);">
-              <div>&check; Build interactive Kanban components</div>
-              <div>&check; Implement sticky-note task flows</div>
-              <div>&check; Collaborate on sprint deliverables</div>
-            </div>
-          </div>
-
-          <div class="invitation-info-card note-tilt">
-            <div>
-              <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em; color:#7a5a07;">&bull; Note from PM</div>
-              <p>&ldquo;<?= e($invitation['note'] ?: 'Would love to collaborate on this release!') ?>&rdquo;</p>
-            </div>
-            <div style="text-align:right; font-size:11px; font-weight:700; color:#7a5a07;">&mdash; <?= e($invitation['manager_name']) ?> (PM)</div>
-          </div>
+        <div class="invitation-desc-box">
+          <span>Project Overview &amp; Description</span>
+          <p><?= e($invitation['project_description'] ?: 'No project description provided.') ?></p>
         </div>
-
-        <footer class="invitation-actions-footer">
-          <span style="font-size:12px; color:var(--muted);">Responding updates your workspace and unlocks the Kanban board.</span>
-          <div style="display:flex; align-items:center; gap:10px;">
-            <form method="POST" action="invitation_review.php" style="display:inline;">
-              <input type="hidden" name="action" value="reject">
-              <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
-              <button type="submit" class="button ghost" style="color:#d9534f;">&times; Reject Invitation</button>
-            </form>
-
-            <form method="POST" action="invitation_review.php" style="display:inline;">
-              <input type="hidden" name="action" value="accept">
-              <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
-              <input type="hidden" name="project_id" value="<?= (int)$invitation['project_id'] ?>">
-              <button type="submit" class="button primary">&check; Accept Invitation &amp; Join Team</button>
-            </form>
-          </div>
-        </footer>
       </div>
+
+      <div class="invitation-grid">
+        <div class="invitation-info-card">
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px;">Project Duration</div>
+            <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['duration'] ?: '3 Months') ?></div>
+            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;"><?= e($invitation['sprints'] ?: '6 Bi-weekly Sprints') ?></p>
+          </div>
+          <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:4px;">
+            <div style="display:flex; justify-content:space-between; color:var(--muted);">
+              <span>Kickoff:</span> <strong style="color:var(--text);"><?= e($invitation['start_date'] ?: date('Y-m-d')) ?></strong>
+            </div>
+            <div style="display:flex; justify-content:space-between; color:var(--muted);">
+              <span>Target Release:</span> <strong style="color:var(--text);"><?= e($invitation['due_date'] ?: '2027-02-28') ?></strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="invitation-info-card">
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role</div>
+            <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['role']) ?></div>
+            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Core Team Contributor</p>
+          </div>
+          <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:3px; color:var(--muted);">
+            <div>&check; Build interactive Kanban components</div>
+            <div>&check; Implement sticky-note task flows</div>
+            <div>&check; Collaborate on sprint deliverables</div>
+          </div>
+        </div>
+
+        <div class="invitation-info-card note-tilt">
+          <div>
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em; color:#7a5a07;">&bull; Note from PM</div>
+            <p>&ldquo;<?= e($invitation['note'] ?: 'Would love to collaborate on this release!') ?>&rdquo;</p>
+          </div>
+          <div style="text-align:right; font-size:11px; font-weight:700; color:#7a5a07;">&mdash; <?= e($invitation['manager_name']) ?> (PM)</div>
+        </div>
+      </div>
+
+      <footer class="invitation-actions-footer">
+        <span style="font-size:12px; color:var(--muted);">Responding updates your workspace and unlocks the Kanban board.</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <form method="POST" action="invitation_review.php" style="display:inline;">
+            <input type="hidden" name="action" value="reject">
+            <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
+            <button type="submit" class="button danger">&times; Reject Invitation</button>
+          </form>
+
+          <form method="POST" action="invitation_review.php" style="display:inline;">
+            <input type="hidden" name="action" value="accept">
+            <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
+            <input type="hidden" name="project_id" value="<?= (int)$invitation['project_id'] ?>">
+            <button type="submit" class="button primary">&check; Accept &amp; Join Team</button>
+          </form>
+        </div>
+      </footer>
     <?php else: ?>
       <div class="panel-card" style="max-width:520px;margin:20px auto;text-align:center;padding:34px;">
         <h3 style="margin-top:0;">No Pending Invitations</h3>

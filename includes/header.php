@@ -1,16 +1,15 @@
 <?php
 /**
  * StickyFlow Shared Header & Topbar Shell (Owned by Member 1 + Contextual Slots)
- * Variables optionally set by calling page before include:
- *   $pageTitle (string), $activePage ('dashboard'|'board'|'team'|'review'|'analytics'|'auth'),
- *   $activeProjectId (int|null), $boardToolbarHtml (string), $hideTopbar (bool)
+ * Styled after stickyflow-plain-js editorial system (favicon, exact 42px topbar controls, theme chrome).
  */
 
 require_once __DIR__ . '/notifications_helper.php';
 
-$pageTitle = $pageTitle ?? 'StickyFlow • Lean & Agile Kanban Workspace';
+$pageTitle = $pageTitle ?? 'StickyFlow — Ideas into action';
 $activePage = $activePage ?? '';
 $activeProjectId = $activeProjectId ?? ($_GET['project_id'] ?? null);
+$boardToolbarHtml = $boardToolbarHtml ?? '';
 $hideTopbar = $hideTopbar ?? false;
 $currentUser = getAuthUser();
 
@@ -19,31 +18,30 @@ if ($currentUser && !$hideTopbar) {
     try {
         $notifData = getUserNotificationsData(Database::getConnection(), $currentUser);
     } catch (Throwable $ex) {
-        // Ignore gracefully if installer hasn't seeded tables yet
+        // Ignore gracefully before DB setup
     }
 }
 ?>
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" data-theme="light">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title><?= e($pageTitle) ?></title>
+  <link rel="icon" type="image/png" href="favicon.png" />
   <script>
     (function() {
       var saved = localStorage.getItem('stickyflow-theme') || 'light';
       document.documentElement.setAttribute('data-theme', saved);
     })();
   </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..800&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="assets/js/vendor/chart.umd.min.js"></script>
-  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="stylesheet" href="assets/css/style.css" />
 </head>
 <body>
+<?php if (!$hideTopbar): ?>
   <div class="app-shell">
-    <?php if (!$hideTopbar && $currentUser): ?>
+    <?php if ($currentUser): ?>
       <header class="topbar" id="appHeader">
         <a href="dashboard.php" class="brand">
           <div class="brand-mark"><span></span><span></span><span></span></div>
@@ -53,18 +51,18 @@ if ($currentUser && !$hideTopbar) {
           </div>
         </a>
 
-        <div class="top-actions" id="topActionsContainer">
+        <div class="top-actions <?= $activePage === 'dashboard' ? 'dashboard-actions' : '' ?>" id="topActionsContainer">
           <?php if (in_array($activePage, ['board', 'team', 'review', 'analytics'], true)): ?>
             <a href="dashboard.php" class="button ghost back-projects-button" id="backToDashBtn">
-              <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-              <span>Projects</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              Projects
             </a>
           <?php endif; ?>
 
           <?php if (in_array($activePage, ['team', 'review', 'analytics'], true) && !empty($activeProjectId)): ?>
-            <a href="board.php?project_id=<?= (int)$activeProjectId ?>" class="button ghost" id="backToBoardBtn">
-              <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-              <span>Board View</span>
+            <a href="board.php?project_id=<?= (int)$activeProjectId ?>" class="button ghost back-projects-button" id="backToBoardBtn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              Board View
             </a>
           <?php endif; ?>
 
@@ -74,16 +72,16 @@ if ($currentUser && !$hideTopbar) {
 
           <?php if ($activePage === 'dashboard'): ?>
             <a href="analytics.php" class="button ghost" id="dashAnalyticsBtn" title="Agile &amp; Lean Analytics">
-              <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-              <span>Analytics</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19v-6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2Zm0 0V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v10m-6 0a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2m0 0V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z"/></svg>
+              Analytics
             </a>
           <?php endif; ?>
 
           <!-- Notification Bell & Popover (Member 4) -->
           <div style="position: relative;">
             <button type="button" class="bell-button <?= $notifData['unread_count'] > 0 ? 'bell-ringing' : '' ?>" id="bellBtn" title="Notifications" aria-label="Notifications">
-              <svg width="19" height="19" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0" />
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
               </svg>
               <?php if ($notifData['unread_count'] > 0): ?>
                 <span class="bell-badge" id="bellBadge"><?= (int)$notifData['unread_count'] ?></span>
@@ -97,7 +95,7 @@ if ($currentUser && !$hideTopbar) {
               </div>
               <div id="notifDropdownBody">
                 <?php if ($notifData['has_pending_invitation'] && $notifData['invitation']): $inv = $notifData['invitation']; ?>
-                  <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;text-decoration:none;color:inherit;">
+                  <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;">
                     <div class="notif-card-top">
                       <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($inv['manager_name'], 0, 1))) ?></div>
                       <strong>Project Invitation</strong>
@@ -127,8 +125,8 @@ if ($currentUser && !$hideTopbar) {
                     <p style="margin:0 0 10px;color:var(--muted);font-size:12px;">No unread notifications</p>
                     <form method="POST" action="invitation_review.php">
                       <input type="hidden" name="action" value="trigger_demo">
-                      <button type="submit" class="button primary" style="width:100%;font-size:12px;padding:7px 12px;justify-content:center;">
-                        &bull; Send Demo Invitation
+                      <button type="submit" class="button primary" style="width:100%;font-size:12px;min-height:36px;">
+                        Send Demo Invitation
                       </button>
                     </form>
                   </div>
@@ -136,7 +134,7 @@ if ($currentUser && !$hideTopbar) {
                   <div style="padding:8px 12px;border-top:1px solid var(--line);text-align:right;">
                     <form method="POST" action="invitation_review.php" style="display:inline;">
                       <input type="hidden" name="action" value="mark_notifications_read">
-                      <button type="submit" class="button ghost" style="height:26px;font-size:11px;padding:0 10px;">Mark alerts read</button>
+                      <button type="submit" class="button ghost" style="min-height:28px;font-size:11px;padding:0 10px;">Mark alerts read</button>
                     </form>
                   </div>
                 <?php endif; ?>
@@ -145,21 +143,23 @@ if ($currentUser && !$hideTopbar) {
           </div>
 
           <!-- Theme Toggle (NFR-006) -->
-          <button type="button" class="icon-button" id="themeToggleBtn" title="Toggle color theme" aria-label="Toggle color theme">
-            <svg id="sunIcon" style="display: none;" width="19" height="19" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <circle cx="12" cy="12" r="4" stroke-width="2"/>
-              <path stroke-linecap="round" stroke-width="2" d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+          <button type="button" class="icon-button" id="themeToggleBtn" data-action="toggle-theme" title="Toggle color theme" aria-label="Toggle color theme">
+            <svg id="sunIcon" style="display: none;" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
             </svg>
-            <svg id="moonIcon" width="19" height="19" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.5 14.2A8 8 0 019.8 3.5 8.5 8.5 0 1020.5 14.2Z"/>
+            <svg id="moonIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20.5 14.2A8 8 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"/>
             </svg>
           </button>
 
-          <!-- User Identity & Sign Out (FR-003) -->
-          <a href="logout.php" class="signout-button" id="signOutBtn" title="Signed in &bull; Click to Sign out" style="text-decoration:none;">
+          <!-- Compact Avatar + Sign Out Button (matching stickyflow-plain-js) -->
+          <a href="logout.php" class="signout-button" id="signOutBtn" title="Signed in as <?= e($currentUser['name'] ?? 'User') ?> — Sign out">
             <span id="userAvatarInitial"><?= e(strtoupper(substr($currentUser['name'] ?? 'U', 0, 1))) ?></span>
-            <span id="userDisplayName" style="color: var(--text);"><?= e(explode(' ', $currentUser['name'] ?? 'User')[0]) ?> &bull; Sign out</span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5M14 8l4 4-4 4M18 12H8"/>
+            </svg>
           </a>
         </div>
       </header>
     <?php endif; ?>
+<?php endif; ?>
