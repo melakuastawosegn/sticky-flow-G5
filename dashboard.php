@@ -43,8 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $stmtMem = $pdo->prepare("
-                INSERT INTO `project_members` (`project_id`, `user_id`, `name`, `email`, `role`, `status`, `avatar_color`)
-                VALUES (?, ?, ?, ?, 'Project Manager', 'active', ?)
+                INSERT INTO `project_members` (`project_id`, `user_id`, `name`, `email`, `role`, `access_role`, `status`, `avatar_color`)
+                VALUES (?, ?, ?, ?, 'Project Manager', 'pm', 'active', ?)
             ");
             $stmtMem->execute([$newProjectId, $userId, $user['name'], $userEmail, $user['avatar_color'] ?? '#235c47']);
 
@@ -80,7 +80,7 @@ $stmt = $pdo->prepare("
     LEFT JOIN `task_cards` tc ON tc.project_id = p.id
     LEFT JOIN `project_members` pm ON pm.project_id = p.id
     WHERE p.manager_id = ? OR p.is_sample = 1 OR p.id IN (
-        SELECT project_id FROM `project_members` WHERE email = ? AND status = 'active'
+        SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
     )
     GROUP BY p.id
     ORDER BY p.is_sample DESC, p.created_at ASC, p.id ASC
@@ -102,12 +102,19 @@ $totalProjects = count($projects);
 $stmtTasks = $pdo->prepare("
     SELECT COUNT(*) FROM `task_cards` WHERE `project_id` IN (
         SELECT id FROM `projects` WHERE manager_id = ? OR is_sample = 1 OR id IN (
-            SELECT project_id FROM `project_members` WHERE email = ? AND status = 'active'
+            SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
         )
     )
 ");
 $stmtTasks->execute([$userId, $userEmail]);
 $totalTasks = (int)$stmtTasks->fetchColumn();
+
+// Compute concise role badge per project (PM vs Sub-Team Leader vs Sub-Team Member)
+$userRoleBadges = [];
+foreach ($projects as $p) {
+    $ctx = getProjectRoleContext($pdo, $p, $user);
+    $userRoleBadges[(int)$p['id']] = $ctx;
+}
 
 $pageTitle = 'StickyFlow — Workspace';
 $activePage = 'dashboard';
@@ -161,12 +168,17 @@ include __DIR__ . '/includes/header.php';
       </a>
     <?php endif; ?>
 
-    <?php foreach ($savedProjects as $idx => $p): $isPmOwner = (int)$p['manager_id'] === $userId; ?>
+    <?php foreach ($savedProjects as $idx => $p):
+      $pid = (int)$p['id'];
+      $isPmOwner = (int)$p['manager_id'] === $userId;
+      $projCtx = $userRoleBadges[$pid] ?? ['tier' => 'member', 'badge' => 'Member'];
+    ?>
       <div class="saved-project-card-wrap">
-        <a href="board.php?project_id=<?= (int)$p['id'] ?>" class="project-card saved-project-card">
+        <a href="board.php?project_id=<?= $pid ?>" class="project-card saved-project-card">
           <div class="saved-project-top">
             <span class="project-accent project-accent-<?= $idx % 4 ?>"></span>
             <div class="saved-project-badges">
+              <span class="role-tier-pill tier-<?= e($projCtx['tier']) ?>"><?= e($projCtx['badge']) ?></span>
               <span class="project-team-chip" title="Team members"><?= (int)($p['member_count'] ?? 1) ?> <?= (int)($p['member_count'] ?? 1) === 1 ? 'member' : 'members' ?></span>
               <span class="project-task-count"><?= (int)($p['task_count'] ?? 0) ?> <?= (int)($p['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
             </div>

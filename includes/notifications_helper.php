@@ -9,9 +9,11 @@ function getUserNotificationsData(PDO $pdo, array $user): array {
     $userEmail = $user['email'];
 
     $stmtInv = $pdo->prepare("
-        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name,
+               st.name AS sub_team_name, st.color AS sub_team_color
         FROM `project_invitations` pi
         JOIN `projects` p ON p.id = pi.project_id
+        LEFT JOIN `sub_teams` st ON st.id = pi.sub_team_id
         WHERE LOWER(pi.recipient_email) = LOWER(?) AND pi.status = 'pending'
         ORDER BY pi.created_at DESC
         LIMIT 5

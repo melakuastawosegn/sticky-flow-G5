@@ -192,6 +192,15 @@ const BoardView = {
     document.getElementById('taskFormTitle').value = '';
     document.getElementById('taskFormDesc').value = '';
     document.getElementById('taskFormPriority').value = 'medium';
+    const subSel = document.getElementById('taskFormSubTeam');
+    const subFallback = document.getElementById('taskFormSubTeamFallback');
+    if (subSel) {
+      subSel.disabled = false;
+      const defVal = subSel.dataset.defaultSubteam || '0';
+      const hasDef = Array.from(subSel.options).some((opt) => opt.value === defVal);
+      subSel.value = hasDef ? defVal : '0';
+      if (subFallback) subFallback.value = subSel.value;
+    }
     this.setColorRadio('yellow');
     document.getElementById('taskFormDueDate').value = '';
     document.getElementById('taskFormEstimatedHours').value = '';
@@ -230,6 +239,15 @@ const BoardView = {
     const colFallback = document.getElementById('taskFormColumnFallback');
     if (colFallback) colFallback.value = String(task.column_id);
     document.getElementById('taskFormPriority').value = task.priority || 'medium';
+    const subSel = document.getElementById('taskFormSubTeam');
+    const subFallback = document.getElementById('taskFormSubTeamFallback');
+    if (subSel) {
+      const subVal = task.sub_team_id != null ? String(task.sub_team_id) : '0';
+      const hasSub = Array.from(subSel.options).some((opt) => opt.value === subVal);
+      subSel.value = hasSub ? subVal : '0';
+      if (subFallback) subFallback.value = subVal;
+      subSel.disabled = Boolean(task.column_stage === 'in_progress' && task.locked_by_name && task.is_locked_for_user);
+    }
     this.setColorRadio(task.color || 'yellow');
     document.getElementById('taskFormDueDate').value = task.due_date || '';
     document.getElementById('taskFormEstimatedHours').value = task.estimated_hours ?? '';

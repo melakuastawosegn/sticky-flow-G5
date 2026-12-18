@@ -1,6 +1,7 @@
 /**
- * StickyFlow Team Directory UI Interaction Helper (WP-04 / Member 4)
- * Pure DOM helpers for Single/Batch toggle, role-chip fill, roster live search, and join link copy.
+ * StickyFlow Team Directory & Custom Sub-Team UI Helper (WP-04 / Member 4)
+ * Pure DOM helpers for Single/Batch toggle, role-chip fill, sub-team template presets,
+ * roster live search, and join link copy.
  */
 
 const InvitesView = {
@@ -34,11 +35,34 @@ const InvitesView = {
     });
   },
 
+  fillSubTeamTemplate(name, desc, color) {
+    const nameInput = document.getElementById('newSubTeamName');
+    const descInput = document.getElementById('newSubTeamDesc');
+    const colorInput = document.getElementById('newSubTeamColor');
+    if (nameInput) {
+      nameInput.value = name;
+      nameInput.focus();
+    }
+    if (descInput && desc) {
+      descInput.value = desc;
+    }
+    if (colorInput && color) {
+      colorInput.value = color;
+    }
+    document.querySelectorAll('.subteam-template-chip').forEach((chip) => {
+      chip.classList.toggle('selected', chip.dataset.template === name);
+    });
+  },
+
   filterRoster() {
     const q = (document.getElementById('teamSearchInput')?.value || '').trim().toLowerCase();
+    const subFilter = document.getElementById('teamSubTeamFilter')?.value || 'all';
     document.querySelectorAll('.roster-item').forEach((row) => {
       const text = row.dataset.search || '';
-      row.style.display = (!q || text.includes(q)) ? 'flex' : 'none';
+      const rowSub = row.dataset.subteam || 'general';
+      const matchesText = !q || text.includes(q);
+      const matchesSub = subFilter === 'all' || rowSub === subFilter;
+      row.style.display = (matchesText && matchesSub) ? 'flex' : 'none';
     });
   },
 

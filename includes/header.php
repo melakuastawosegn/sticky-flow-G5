@@ -100,7 +100,13 @@ if ($currentUser && !$hideTopbar) {
                       <span style="margin-left:auto;font-size:10px;color:var(--muted);"><?= e($invTs) ?></span>
                     </div>
                     <p class="notif-card-desc">
-                      <b><?= e($inv['manager_name']) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
+                      <b><?= e($inv['sender_name'] ?: $inv['manager_name']) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
+                      <?php if (!empty($inv['sub_team_name'])): ?>
+                        <span class="subteam-pill" style="--st-col:<?= e($inv['sub_team_color'] ?: '#235c47') ?>;font-size:10px;padding:1px 7px;"><?= e($inv['sub_team_name']) ?></span>
+                      <?php endif; ?>
+                      <?php if (($inv['invited_access_role'] ?? 'member') === 'leader'): ?>
+                        <span class="role-tier-pill tier-leader" style="font-size:10px;padding:1px 7px;">Leader</span>
+                      <?php endif; ?>
                       <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= e($inv['role']) ?></span>
                     </p>
                     <span class="notif-action-chip">Review Invitation &rarr;</span>

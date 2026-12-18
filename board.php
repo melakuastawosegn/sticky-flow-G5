@@ -34,7 +34,11 @@ $project = checkProjectAccess($pdo, $projectId, $user);
 if (!$project) {
     denyAccess('403 Forbidden • Project Access Denied', 'You do not have permission to view or modify this private Kanban board.', 403);
 }
-$isPm = (bool)$project['is_pm'];
+$roleCtx = $project['role_ctx'];
+$isPm = (bool)$roleCtx['is_pm'];
+$isLeader = (bool)$roleCtx['is_leader'];
+$subTeams = $roleCtx['sub_teams'];
+$subTeamsById = $roleCtx['sub_teams_by_id'];
 
 function resolveTodoColumnId(PDO $pdo, int $projectId): ?int {
     $stmt = $pdo->prepare("SELECT `id`, `title` FROM `board_columns` WHERE `project_id` = ? ORDER BY `sort_order` ASC, `id` ASC");
@@ -120,8 +124,12 @@ function enforceWipLocks(PDO $pdo, int $projectId): array {
     return $returned;
 }
 
-function canActOnLockedCard(array $task, string $currentStage, int $userId, bool $isPm): bool {
-    if ($currentStage !== 'in_progress' || $isPm) {
+function canActOnLockedCard(array $task, string $currentStage, int $userId, array $roleCtx): bool {
+    if ($currentStage !== 'in_progress' || !empty($roleCtx['is_pm'])) {
+        return true;
+    }
+    $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+    if (canUserOverrideSubTeamLock($roleCtx, $taskSubId)) {
         return true;
     }
     $lockedById = $task['locked_by_user_id'] !== null ? (int)$task['locked_by_user_id'] : null;
@@ -155,6 +163,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfOrFail($boardRedirect, 'Back to Board');
 
     if ($action === 'add_column') {
+        if (!$isPm) {
+            denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can add new columns to the shared board.', 403, $boardRedirect, 'Back to Board');
+        }
         $title = trim($_POST['title'] ?? '');
         if (empty($title)) {
             setFlash('Column title is required.', 'error');
@@ -170,6 +181,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'delete_column') {
+        if (!$isPm) {
+            denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can delete shared board columns.', 403, $boardRedirect, 'Back to Board');
+        }
         $colId = (int)($_POST['column_id'] ?? 0);
         $stmtCol = $pdo->prepare("SELECT `id`, `title` FROM `board_columns` WHERE `id` = ? AND `project_id` = ?");
         $stmtCol->execute([$colId, $projectId]);
@@ -177,13 +191,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$col) {
             setFlash('Column not found.', 'error');
             redirect($boardRedirect);
-        }
-        if (classifyColumnStage($col['title']) === 'in_progress' && !$isPm) {
-            $stmtLocks = $pdo->prepare("SELECT COUNT(*) FROM `task_cards` WHERE `column_id` = ? AND `locked_by_user_id` IS NOT NULL AND `locked_by_user_id` != ?");
-            $stmtLocks->execute([$colId, $userId]);
-            if ((int)$stmtLocks->fetchColumn() > 0) {
-                denyAccess('403 Forbidden • WIP Lock Conflict', 'Cannot delete a column containing locked In Progress tasks owned by another developer.', 403, $boardRedirect, 'Back to Board');
-            }
         }
         $pdo->prepare("DELETE FROM `board_columns` WHERE `id` = ? AND `project_id` = ?")->execute([$colId, $projectId]);
         setFlash('Column removed.', 'success');
@@ -207,13 +214,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect($boardRedirect);
         }
 
+        $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+        if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
+            denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your role access.', 403, $boardRedirect, 'Back to Board');
+        }
+
         $currentStage = classifyColumnStage($task['column_title']);
         $targetStage = classifyColumnStage($targetCol['title']);
         $columnChanged = ((int)$task['column_id'] !== $targetColumnId);
 
-        if ($columnChanged && !canActOnLockedCard($task, $currentStage, $userId, $isPm)) {
+        if ($columnChanged && !canActOnLockedCard($task, $currentStage, $userId, $roleCtx)) {
             $owner = $task['locked_by_name'] ?: 'the assignee';
-            denyAccess('403 Forbidden • Card WIP Locked', "Locked in In Progress by {$owner}. Only {$owner} or the Project Manager can move it before 50% of its estimated time elapses.", 403, $boardRedirect, 'Back to Board');
+            denyAccess('403 Forbidden • Card WIP Locked', "Locked in In Progress by {$owner}. Only {$owner}, the Sub-Team Leader, or the Project Manager can move it before 50% of its estimated time elapses.", 403, $boardRedirect, 'Back to Board');
         }
 
         if ($columnChanged) {
@@ -255,6 +267,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $tags = trim($_POST['tags'] ?? '');
         $estRaw = trim($_POST['estimated_hours'] ?? '');
         $estHours = ($estRaw !== '' && is_numeric($estRaw) && (float)$estRaw > 0) ? round((float)$estRaw, 2) : null;
+        $targetSubIdRaw = (int)($_POST['sub_team_id'] ?? ($_POST['sub_team_id_fallback'] ?? 0));
+        $targetSubId = $targetSubIdRaw > 0 ? $targetSubIdRaw : null;
+
+        if ($targetSubId !== null && !isset($subTeamsById[$targetSubId])) {
+            setFlash('Invalid sub-team selected for task.', 'error');
+            redirect($boardRedirect);
+        }
+        if (!canUserAccessSubTeam($roleCtx, $targetSubId)) {
+            denyAccess('403 Forbidden • Sub-Team Scope Denied', 'You can only create or assign tasks within your assigned sub-team or General shared scope.', 403, $boardRedirect, 'Back to Board');
+        }
 
         // Parse structured subtasks_json from interactive checklist OR fallback subtasks_text
         $parsedSubtasks = null;
@@ -294,12 +316,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 setFlash('Task card not found.', 'error');
                 redirect($boardRedirect);
             }
+            $existingSubId = !empty($existing['sub_team_id']) ? (int)$existing['sub_team_id'] : null;
+            if (!canUserAccessSubTeam($roleCtx, $existingSubId)) {
+                denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your role access.', 403, $boardRedirect, 'Back to Board');
+            }
             $currentStage = classifyColumnStage($existing['column_title']);
             $colChanged = ((int)$existing['column_id'] !== $columnId);
             $estChanged = ((string)$estHours !== (string)($existing['estimated_hours'] !== null ? round((float)$existing['estimated_hours'], 2) : null));
+            $subTeamChanged = ($existingSubId !== $targetSubId);
 
-            if (($colChanged || $estChanged) && !canActOnLockedCard($existing, $currentStage, $userId, $isPm)) {
-                denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder or Project Manager can move or change estimated time on a locked In Progress card.', 403, $boardRedirect, 'Back to Board');
+            if (($colChanged || $estChanged || $subTeamChanged) && !canActOnLockedCard($existing, $currentStage, $userId, $roleCtx)) {
+                denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder, Sub-Team Leader, or Project Manager can move, reassign sub-team, or change estimated time on a locked In Progress card.', 403, $boardRedirect, 'Back to Board');
             }
 
             $lockSql = '';
@@ -313,8 +340,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            $sqlUp = "UPDATE `task_cards` SET `title` = ?, `description` = ?, `priority` = ?, `color` = ?, `due_date` = ?, `tags` = ?, `estimated_hours` = ?, `column_id` = ?{$lockSql}, `updated_at` = NOW() WHERE `id` = ?";
-            $pdo->prepare($sqlUp)->execute(array_merge([$title, $description, $priority, $color, $dueDate, $tags, $estHours, $columnId], $lockParams, [$taskId]));
+            $sqlUp = "UPDATE `task_cards` SET `title` = ?, `description` = ?, `priority` = ?, `color` = ?, `due_date` = ?, `tags` = ?, `estimated_hours` = ?, `sub_team_id` = ?, `column_id` = ?{$lockSql}, `updated_at` = NOW() WHERE `id` = ?";
+            $pdo->prepare($sqlUp)->execute(array_merge([$title, $description, $priority, $color, $dueDate, $tags, $estHours, $targetSubId, $columnId], $lockParams, [$taskId]));
 
             if ($parsedSubtasks !== null) {
                 $pdo->prepare("DELETE FROM `subtasks` WHERE `task_id` = ?")->execute([$taskId]);
@@ -351,8 +378,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $lockedId = $targetStage === 'in_progress' ? $userId : null;
             $lockedName = $targetStage === 'in_progress' ? $user['name'] : null;
 
-            $sqlIns = "INSERT INTO `task_cards` (`project_id`, `column_id`, `title`, `description`, `priority`, `color`, `due_date`, `tags`, `estimated_hours`, `locked_by_user_id`, `locked_by_name`, `in_progress_started_at`, `sort_order`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " . ($targetStage === 'in_progress' ? 'NOW()' : 'NULL') . ", ?)";
-            $pdo->prepare($sqlIns)->execute([$projectId, $columnId, $title, $description, $priority, $color, $dueDate, $tags, $estHours, $lockedId, $lockedName, $nextOrder]);
+            $sqlIns = "INSERT INTO `task_cards` (`project_id`, `column_id`, `sub_team_id`, `title`, `description`, `priority`, `color`, `due_date`, `tags`, `estimated_hours`, `locked_by_user_id`, `locked_by_name`, `in_progress_started_at`, `sort_order`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " . ($targetStage === 'in_progress' ? 'NOW()' : 'NULL') . ", ?)";
+            $pdo->prepare($sqlIns)->execute([$projectId, $columnId, $targetSubId, $title, $description, $priority, $color, $dueDate, $tags, $estHours, $lockedId, $lockedName, $nextOrder]);
             $newTaskId = (int)$pdo->lastInsertId();
 
             $stmtSub = $pdo->prepare("INSERT INTO `subtasks` (`task_id`, `text`, `is_done`, `sort_order`) VALUES (?, ?, ?, ?)");
@@ -379,9 +406,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $task = $stmtFetch->fetch();
 
         if ($task) {
+            $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+            if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
+                denyAccess('403 Forbidden • Sub-Team Scope Denied', 'Cannot delete a task belonging to another sub-team.', 403, $boardRedirect, 'Back to Board');
+            }
             $currentStage = classifyColumnStage($task['column_title']);
-            if (!canActOnLockedCard($task, $currentStage, $userId, $isPm)) {
-                denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder or Project Manager can delete a locked In Progress card.', 403, $boardRedirect, 'Back to Board');
+            if (!canActOnLockedCard($task, $currentStage, $userId, $roleCtx)) {
+                denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder, Sub-Team Leader, or Project Manager can delete a locked In Progress card.', 403, $boardRedirect, 'Back to Board');
             }
             $pdo->prepare("DELETE FROM `task_cards` WHERE `id` = ? AND `project_id` = ?")->execute([$taskId, $projectId]);
             logActivity($pdo, $projectId, $user['name'], 'card_deleted', "Deleted card \"{$task['title']}\"");
@@ -393,27 +424,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'toggle_subtask') {
         $subId = (int)($_POST['subtask_id'] ?? 0);
         $done = !empty($_POST['done']) ? 1 : 0;
-        $pdo->prepare("UPDATE `subtasks` s JOIN `task_cards` t ON t.id = s.task_id SET s.is_done = ? WHERE s.id = ? AND t.project_id = ?")
-            ->execute([$done, $subId, $projectId]);
+        $stmtChk = $pdo->prepare("SELECT t.`sub_team_id` FROM `subtasks` s JOIN `task_cards` t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?");
+        $stmtChk->execute([$subId, $projectId]);
+        $subTeamRow = $stmtChk->fetch();
+        if ($subTeamRow) {
+            $taskSubId = !empty($subTeamRow['sub_team_id']) ? (int)$subTeamRow['sub_team_id'] : null;
+            if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
+                denyAccess('403 Forbidden • Sub-Team Scope Denied', 'Cannot modify subtasks on another sub-team card.', 403, $boardRedirect, 'Back to Board');
+            }
+            $pdo->prepare("UPDATE `subtasks` SET `is_done` = ? WHERE `id` = ?")->execute([$done, $subId]);
+        }
         redirect($boardRedirect);
     }
 }
 
 $searchQuery = trim($_GET['search'] ?? '');
 $priorityFilter = $_GET['priority'] ?? 'all';
+$subTeamFilter = trim((string)($_GET['sub_team'] ?? 'all'));
+
+if ($subTeamFilter !== 'all' && $subTeamFilter !== 'general') {
+    $reqSubId = (int)$subTeamFilter;
+    if ($reqSubId <= 0 || !isset($subTeamsById[$reqSubId]) || !canUserAccessSubTeam($roleCtx, $reqSubId)) {
+        denyAccess('403 Forbidden • Sub-Team Scope Denied', 'You do not have permission to view cards belonging to this sub-team.', 403, "board.php?project_id={$projectId}", 'Back to Your Board');
+    }
+}
 
 $stmtCols = $pdo->prepare("SELECT * FROM `board_columns` WHERE `project_id` = ? ORDER BY `sort_order` ASC, `id` ASC");
 $stmtCols->execute([$projectId]);
 $columns = $stmtCols->fetchAll();
 
+[$scopeSql, $scopeParams] = buildSubTeamSqlFilter($roleCtx, 't');
+
 $sqlTasks = "
     SELECT t.*, c.title AS column_title,
+           st.name AS sub_team_name, st.color AS sub_team_color,
            TIMESTAMPDIFF(SECOND, t.in_progress_started_at, NOW()) AS elapsed_seconds
     FROM `task_cards` t
     JOIN `board_columns` c ON c.id = t.column_id
-    WHERE t.project_id = ?
+    LEFT JOIN `sub_teams` st ON st.id = t.sub_team_id
+    WHERE t.project_id = ?{$scopeSql}
 ";
-$params = [$projectId];
+$params = array_merge([$projectId], $scopeParams);
+
+if ($subTeamFilter === 'general') {
+    $sqlTasks .= " AND t.sub_team_id IS NULL";
+} elseif ($subTeamFilter !== 'all') {
+    $sqlTasks .= " AND t.sub_team_id = ?";
+    $params[] = (int)$subTeamFilter;
+}
+
 if ($priorityFilter !== 'all' && in_array($priorityFilter, ['low', 'medium', 'high'], true)) {
     $sqlTasks .= " AND t.priority = ?";
     $params[] = $priorityFilter;
@@ -466,8 +525,12 @@ foreach ($rawTasks as $t) {
         }
     }
 
-    $isLockedForUser = ($stage === 'in_progress' && $lockedById !== null && $lockedById !== $userId && !$isPm);
+    $tSubTeamId = !empty($t['sub_team_id']) ? (int)$t['sub_team_id'] : null;
+    $canOverrideThisCard = $isPm || canUserOverrideSubTeamLock($roleCtx, $tSubTeamId);
+    $isLockedForUser = ($stage === 'in_progress' && $lockedById !== null && $lockedById !== $userId && !$canOverrideThisCard);
     $t['column_stage'] = $stage;
+    $t['sub_team_id'] = $tSubTeamId;
+    $t['is_leader_override'] = (!$isPm && $canOverrideThisCard && $lockedById !== null && $lockedById !== $userId);
     $t['estimated_hours'] = $est;
     $t['lock_limit_hours'] = ($est !== null && $est > 0) ? round($est * 0.5, 2) : null;
     $t['elapsed_hours'] = ($stage === 'in_progress' && $elapsedSec !== null) ? round($elapsedSec / 3600, 2) : null;
@@ -498,10 +561,12 @@ ob_start();
     <option value="low" <?= $priorityFilter === 'low' ? 'selected' : '' ?>>Low priority</option>
   </select>
 
-  <button type="button" class="button ghost desktop-action" onclick="BoardView.openAddColumnModal()" title="Add column">
+  <?php if ($isPm): ?>
+  <button type="button" class="button ghost desktop-action" onclick="BoardView.openAddColumnModal()" title="Add column (PM Only)">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="2"/></svg>
     Add column
   </button>
+  <?php endif; ?>
 
   <a href="team.php?project_id=<?= $projectId ?>" class="button ghost team-nav-button" title="Invite &amp; manage project team">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
@@ -533,7 +598,8 @@ include __DIR__ . '/includes/header.php';
     <div>
       <div class="eyebrow">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
-        Team workspace &bull; PM: <span id="boardProjectManager"><?= e($project['manager_name']) ?></span><?= $isPm ? ' (PM Override)' : '' ?>
+        Team workspace &bull; PM: <span id="boardProjectManager"><?= e($project['manager_name']) ?></span>
+        <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>" id="boardUserRoleBadge" style="margin-left:6px;"><?= e($roleCtx['badge']) ?></span>
       </div>
       <h2 id="boardProjectTitle"><?= e($project['title']) ?></h2>
       <p id="boardProjectDesc"><?= e($project['description'] ?: 'Keep the important work moving, one note at a time.') ?></p>
@@ -554,12 +620,41 @@ include __DIR__ . '/includes/header.php';
           <span>Team members</span>
         </div>
       </div>
-      <a href="team.php?project_id=<?= $projectId ?>" class="button ghost board-invite-btn" id="boardInviteDevsBtn" title="Invite developers &amp; view team">
+      <a href="team.php?project_id=<?= $projectId ?>" class="button ghost board-invite-btn" id="boardInviteDevsBtn" title="Manage sub-teams &amp; invite developers">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
-        Invite Developers
+        <?= ($isPm || $isLeader) ? 'Invite Developers' : 'View Team' ?>
       </a>
     </div>
   </section>
+
+  <?php if (!empty($subTeams)): ?>
+    <nav class="board-subteam-bar" id="boardSubTeamBar" aria-label="Filter by authorized sub-team">
+      <span class="subteam-bar-label">Track Scope:</span>
+      <a href="board.php?project_id=<?= $projectId ?>" class="subteam-tab <?= $subTeamFilter === 'all' ? 'active' : '' ?>">
+        <?= $isPm ? 'All Tracks' : 'My Authorized Tracks' ?>
+      </a>
+      <a href="board.php?project_id=<?= $projectId ?>&sub_team=general" class="subteam-tab <?= $subTeamFilter === 'general' ? 'active' : '' ?>">
+        General (Shared)
+      </a>
+      <?php foreach ($subTeams as $st):
+        $stId = (int)$st['id'];
+        if (!canUserAccessSubTeam($roleCtx, $stId)) {
+            continue;
+        }
+        $isLedByMe = in_array($stId, $roleCtx['led_sub_team_ids'], true);
+      ?>
+        <a href="board.php?project_id=<?= $projectId ?>&sub_team=<?= $stId ?>"
+           class="subteam-tab <?= (string)$subTeamFilter === (string)$stId ? 'active' : '' ?>"
+           title="<?= !empty($st['leader_name']) ? 'Leader: ' . e($st['leader_name']) : 'No leader assigned' ?>">
+          <i class="subteam-dot" style="background:<?= e($st['color'] ?: '#235c47') ?>;"></i>
+          <?= e($st['name']) ?>
+          <?php if ($isLedByMe): ?>
+            <small class="subteam-tab-lead-tag">Lead</small>
+          <?php endif; ?>
+        </a>
+      <?php endforeach; ?>
+    </nav>
+  <?php endif; ?>
 
   <!-- Hidden form submitted cleanly by HTML5 Drag-and-Drop -->
   <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="moveTaskForm" style="display:none;">
@@ -583,7 +678,7 @@ include __DIR__ . '/includes/header.php';
             <button type="button" title="Add task to <?= e($col['title']) ?>" aria-label="Add task to <?= e($col['title']) ?>" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
-            <?php if (count($columns) > 1): ?>
+            <?php if ($isPm && count($columns) > 1): ?>
               <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete &ldquo;<?= e(addslashes($col['title'])) ?>&rdquo; and all of its tasks?');" style="display:inline;">
                 <?= csrfField() ?>
                 <input type="hidden" name="action" value="delete_column">
@@ -614,6 +709,7 @@ include __DIR__ . '/includes/header.php';
                   'description' => $task['description'] ?? '',
                   'column_id' => (int)$task['column_id'],
                   'column_stage' => $task['column_stage'],
+                  'sub_team_id' => $task['sub_team_id'] !== null ? (string)$task['sub_team_id'] : '0',
                   'priority' => $task['priority'],
                   'color' => $task['color'] ?? 'yellow',
                   'due_date' => $task['due_date'] ?? '',
@@ -632,7 +728,7 @@ include __DIR__ . '/includes/header.php';
                        draggable="<?= $task['is_locked_for_user'] ? 'false' : 'true' ?>"
                        data-task-id="<?= (int)$task['id'] ?>"
                        data-priority="<?= e($task['priority']) ?>"
-                       data-search="<?= e(strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? ''))) ?>"
+                       data-search="<?= e(strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? '') . ' ' . ($task['sub_team_name'] ?? 'general'))) ?>"
                        data-locked-for-user="<?= $task['is_locked_for_user'] ? '1' : '0' ?>"
                        data-locked-owner="<?= e($task['locked_by_name'] ?? '') ?>"
                        data-task="<?= $taskJson ?>"
@@ -641,7 +737,14 @@ include __DIR__ . '/includes/header.php';
                        ondblclick="BoardView.openEditTaskModal(this)">
 
                 <div class="note-top">
-                  <span class="priority priority-<?= e($task['priority']) ?>"><i></i><?= e($task['priority']) ?></span>
+                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                    <span class="priority priority-<?= e($task['priority']) ?>"><i></i><?= e($task['priority']) ?></span>
+                    <?php if (!empty($task['sub_team_name'])): ?>
+                      <span class="card-subteam-pill" style="--st-col:<?= e($task['sub_team_color'] ?: '#235c47') ?>;"><?= e($task['sub_team_name']) ?></span>
+                    <?php elseif (!empty($subTeams)): ?>
+                      <span class="card-subteam-pill is-general">General</span>
+                    <?php endif; ?>
+                  </div>
                   <div style="display:flex; align-items:center; gap:4px;">
                     <?php if ($task['estimated_hours'] !== null): ?>
                       <span class="card-est-pill" title="Estimated finish time (<?= e(formatHoursLabel($task['lock_limit_hours'])) ?> WIP lock cap)">Est <?= e(formatHoursLabel($task['estimated_hours'])) ?></span>
@@ -664,6 +767,8 @@ include __DIR__ . '/includes/header.php';
                         $chipLabel = "🔒 Locked by {$ownerLabel}";
                     } elseif ($isPm && (int)$task['locked_by_user_id'] !== $userId) {
                         $chipLabel = "🔒 Owner: {$ownerLabel} (PM Override)";
+                    } elseif (!empty($task['is_leader_override'])) {
+                        $chipLabel = "🔒 Owner: {$ownerLabel} (" . ($task['sub_team_name'] ?? 'Sub-Team') . " Leader Override)";
                     } else {
                         $chipLabel = "🔒 Locked to You ({$ownerLabel})";
                     }
@@ -733,12 +838,14 @@ include __DIR__ . '/includes/header.php';
       </article>
     <?php endforeach; ?>
 
+    <?php if ($isPm): ?>
     <button type="button" class="add-column-card" onclick="BoardView.openAddColumnModal()">
       <span>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       Add another column
     </button>
+    <?php endif; ?>
   </section>
 </main>
 
@@ -791,6 +898,7 @@ include __DIR__ . '/includes/header.php';
       <input type="hidden" name="action" value="save_task">
       <input type="hidden" name="task_id" id="taskFormId">
       <input type="hidden" name="column_id_fallback" id="taskFormColumnFallback">
+      <input type="hidden" name="sub_team_id_fallback" id="taskFormSubTeamFallback">
       <input type="hidden" name="subtasks_json" id="taskFormSubtasksJson">
 
       <div class="modal-body">
@@ -816,6 +924,21 @@ include __DIR__ . '/includes/header.php';
             <option value="low">Low</option>
             <option value="medium" selected>Medium</option>
             <option value="high">High</option>
+          </select>
+        </label>
+
+        <label class="field full">
+          <span>Sub-Team / Track</span>
+          <select name="sub_team_id" id="taskFormSubTeam" data-default-subteam="<?= e($subTeamFilter !== 'all' && $subTeamFilter !== 'general' ? $subTeamFilter : (string)($roleCtx['assigned_sub_team_id'] ?? '0')) ?>">
+            <option value="0">General (Shared across project)</option>
+            <?php foreach ($subTeams as $st):
+              $stId = (int)$st['id'];
+              if (!canUserAccessSubTeam($roleCtx, $stId)) {
+                  continue;
+              }
+            ?>
+              <option value="<?= $stId ?>"><?= e($st['name']) ?><?= !empty($st['leader_name']) ? ' (Lead: ' . e($st['leader_name']) . ')' : '' ?></option>
+            <?php endforeach; ?>
           </select>
         </label>
 

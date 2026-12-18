@@ -45,7 +45,18 @@ $project = checkProjectAccess($pdo, $projectId, $user);
 if (!$project) {
     denyAccess('403 Forbidden • Analytics Access Denied', 'You do not have permission to view analytics for this private board.', 403);
 }
-$isPm = (bool)$project['is_pm'];
+$roleCtx = $project['role_ctx'];
+$isPm = (bool)$roleCtx['is_pm'];
+$subTeams = $roleCtx['sub_teams'];
+$subTeamsById = $roleCtx['sub_teams_by_id'];
+$subTeamFilter = trim((string)($_GET['sub_team'] ?? ($_POST['sub_team'] ?? 'all')));
+
+if ($subTeamFilter !== 'all' && $subTeamFilter !== 'general') {
+    $reqSubId = (int)$subTeamFilter;
+    if ($reqSubId <= 0 || !isset($subTeamsById[$reqSubId]) || !canUserAccessSubTeam($roleCtx, $reqSubId)) {
+        denyAccess('403 Forbidden • Sub-Team Scope Denied', 'You do not have permission to view analytics for this sub-team.', 403, "analytics.php?project_id={$projectId}", 'Back to Your Analytics');
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfOrFail("analytics.php?project_id={$projectId}", 'Back to Analytics');
@@ -64,7 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ->execute([$pmNoteInput !== '' ? $pmNoteInput : null, $projectId]);
         logActivity($pdo, $projectId, $user['name'], 'pm_note_updated', $pmNoteInput !== '' ? 'Updated Sprint PM Note' : 'Cleared Sprint PM Note');
         setFlash('PM Note updated!', 'success');
-        redirect("analytics.php?project_id={$projectId}&timeframe={$postTf}");
+        redirect("analytics.php?project_id={$projectId}&timeframe={$postTf}&sub_team=" . urlencode($subTeamFilter));
     }
 
     if ($action === 'resolve_blocker') {
@@ -74,9 +85,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtCard->execute([$taskId, $projectId]);
             $targetCard = $stmtCard->fetch();
             if ($targetCard) {
+                $cardSubId = !empty($targetCard['sub_team_id']) ? (int)$targetCard['sub_team_id'] : null;
+                if (!canUserAccessSubTeam($roleCtx, $cardSubId)) {
+                    denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your access scope.', 403, "analytics.php?project_id={$projectId}&tab=aging", 'Back to Aging Analytics');
+                }
                 $lockedBy = $targetCard['locked_by_user_id'] !== null ? (int)$targetCard['locked_by_user_id'] : null;
-                if (!$isPm && $lockedBy !== null && $lockedBy !== $userId) {
-                    denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder or Project Manager can resolve/reset this WIP warning card.', 403, "analytics.php?project_id={$projectId}&tab=aging", 'Back to Aging Analytics');
+                $canLeaderOverride = canUserOverrideSubTeamLock($roleCtx, $cardSubId);
+                if (!$isPm && !$canLeaderOverride && $lockedBy !== null && $lockedBy !== $userId) {
+                    denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder, Sub-Team Leader, or Project Manager can resolve/reset this WIP warning card.', 403, "analytics.php?project_id={$projectId}&tab=aging", 'Back to Aging Analytics');
                 }
                 $pdo->prepare("
                     UPDATE `task_cards`
@@ -88,30 +104,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 setFlash("Blocker \"{$targetCard['title']}\" refreshed cleanly!", 'success');
             }
         }
-        redirect("analytics.php?project_id={$projectId}&timeframe={$postTf}&tab=aging");
+        redirect("analytics.php?project_id={$projectId}&timeframe={$postTf}&sub_team=" . urlencode($subTeamFilter) . "&tab=aging");
     }
 }
 
-// 1. Live MySQL queries for columns, cards, members, and activity logs
-$stmtCards = $pdo->prepare("
-    SELECT t.*, c.title AS column_title,
+// 1. Live MySQL queries scoped by User Sub-Team Access (+ optional sub_team filter)
+[$scopeSql, $scopeParams] = buildSubTeamSqlFilter($roleCtx, 't');
+$cardSql = "
+    SELECT t.*, c.title AS column_title, st.name AS sub_team_name,
            TIMESTAMPDIFF(SECOND, COALESCE(t.updated_at, t.created_at), NOW()) AS idle_seconds,
            TIMESTAMPDIFF(SECOND, t.in_progress_started_at, NOW()) AS wip_elapsed_seconds
     FROM `task_cards` t
     JOIN `board_columns` c ON c.id = t.column_id
-    WHERE t.project_id = ?
-    ORDER BY t.created_at ASC, t.id ASC
-");
-$stmtCards->execute([$projectId]);
+    LEFT JOIN `sub_teams` st ON st.id = t.sub_team_id
+    WHERE t.project_id = ?{$scopeSql}
+";
+$cardParams = array_merge([$projectId], $scopeParams);
+if ($subTeamFilter === 'general') {
+    $cardSql .= " AND t.sub_team_id IS NULL";
+} elseif ($subTeamFilter !== 'all') {
+    $cardSql .= " AND t.sub_team_id = ?";
+    $cardParams[] = (int)$subTeamFilter;
+}
+$cardSql .= " ORDER BY t.created_at ASC, t.id ASC";
+
+$stmtCards = $pdo->prepare($cardSql);
+$stmtCards->execute($cardParams);
 $cards = $stmtCards->fetchAll();
 
-$stmtMembers = $pdo->prepare("
-    SELECT `id`, `user_id`, `name`, `email`, `role`, `status`, `avatar_color`
-    FROM `project_members`
-    WHERE `project_id` = ?
-    ORDER BY CASE WHEN `status` = 'active' THEN 0 ELSE 1 END, `id` ASC
-");
-$stmtMembers->execute([$projectId]);
+[$memScopeSql, $memScopeParams] = buildSubTeamSqlFilter($roleCtx, 'pm');
+$memSql = "
+    SELECT pm.`id`, pm.`user_id`, pm.`sub_team_id`, pm.`name`, pm.`email`, pm.`role`, pm.`access_role`, pm.`status`, pm.`avatar_color`,
+           st.`name` AS sub_team_name
+    FROM `project_members` pm
+    LEFT JOIN `sub_teams` st ON st.id = pm.sub_team_id
+    WHERE pm.project_id = ?{$memScopeSql}
+";
+$memParams = array_merge([$projectId], $memScopeParams);
+if ($subTeamFilter === 'general') {
+    $memSql .= " AND pm.sub_team_id IS NULL";
+} elseif ($subTeamFilter !== 'all') {
+    $memSql .= " AND pm.sub_team_id = ?";
+    $memParams[] = (int)$subTeamFilter;
+}
+$memSql .= " ORDER BY CASE WHEN pm.`status` = 'active' THEN 0 ELSE 1 END, pm.`id` ASC";
+$stmtMembers = $pdo->prepare($memSql);
+$stmtMembers->execute($memParams);
 $members = $stmtMembers->fetchAll();
 
 $stmtLogs = $pdo->prepare("
@@ -478,17 +516,28 @@ include __DIR__ . '/includes/header.php';
         <div class="eyebrow">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
           Lean &amp; Agile Flow Analytics
+          <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>" style="margin-left:6px;"><?= e($roleCtx['badge']) ?></span>
         </div>
         <h2><?= e($project['title']) ?> &bull; Sprint Insights</h2>
-        <p>Live MySQL throughput, cumulative flow, card aging and WIP balance</p>
+        <p>Live MySQL throughput, cumulative flow, card aging and WIP balance<?= !$isPm ? ' (Scoped to your authorized sub-team + General)' : '' ?></p>
       </div>
 
-      <div style="display:flex; align-items:center; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <select class="select-dropdown" id="analyticsBoardSelect" data-timeframe="<?= $timeframe ?>" onchange="window.location.href='analytics.php?project_id=' + this.value + '&timeframe=' + (this.dataset.timeframe || '<?= $timeframe ?>')">
           <?php foreach ($accessibleProjects as $ap): ?>
             <option value="<?= (int)$ap['id'] ?>" <?= (int)$ap['id'] === $projectId ? 'selected' : '' ?>><?= e($ap['title']) ?></option>
           <?php endforeach; ?>
         </select>
+
+        <?php if (!empty($subTeams)): ?>
+          <select class="select-dropdown" id="analyticsSubTeamSelect" onchange="window.location.href='analytics.php?project_id=<?= $projectId ?>&timeframe=' + (document.getElementById('analyticsBoardSelect')?.dataset.timeframe || '<?= $timeframe ?>') + '&sub_team=' + this.value">
+            <option value="all" <?= $subTeamFilter === 'all' ? 'selected' : '' ?>><?= $isPm ? 'All Sub-Teams' : 'My Authorized Tracks' ?></option>
+            <option value="general" <?= $subTeamFilter === 'general' ? 'selected' : '' ?>>General (Shared)</option>
+            <?php foreach ($subTeams as $st): $stId = (int)$st['id']; if (!canUserAccessSubTeam($roleCtx, $stId)) continue; ?>
+              <option value="<?= $stId ?>" <?= (string)$subTeamFilter === (string)$stId ? 'selected' : '' ?>><?= e($st['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+        <?php endif; ?>
 
         <button type="button" class="button primary" onclick="AnalyticsView.exportReport()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16v1a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-1m-4-4-4 4m0 0-4-4m4 4V4"/></svg>
@@ -605,6 +654,7 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="action" value="save_pm_note">
                   <input type="hidden" name="project_id" value="<?= $projectId ?>">
                   <input type="hidden" name="timeframe" value="<?= $timeframe ?>">
+                  <input type="hidden" name="sub_team" value="<?= e($subTeamFilter) ?>">
                   <textarea name="pm_note" id="pmNoteInput" class="pm-note-textarea" rows="3" placeholder="Share sprint priorities or release notes..."><?= e(trim((string)($project['pm_note'] ?? '')) !== '' ? $project['pm_note'] : $defaultPmNote) ?></textarea>
                   <div style="display:flex;justify-content:flex-end;gap:6px;">
                     <button type="button" class="button ghost" style="min-height:28px;font-size:11px;padding:0 10px;" onclick="AnalyticsView.togglePmNoteEdit()">Cancel</button>
@@ -670,6 +720,7 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="action" value="resolve_blocker">
                   <input type="hidden" name="task_id" value="<?= (int)$flaggedCard['id'] ?>">
                   <input type="hidden" name="timeframe" value="<?= $timeframe ?>">
+                  <input type="hidden" name="sub_team" value="<?= e($subTeamFilter) ?>">
                   <button type="submit" id="resolveBlockerBtn" class="button primary" style="width:100%; margin-top:14px; font-size:12px;">
                     &check; Mark Reviewed &amp; Refresh Timer
                   </button>

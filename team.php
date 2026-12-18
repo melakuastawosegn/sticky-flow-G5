@@ -1,9 +1,10 @@
 <?php
 /**
- * StickyFlow Team Directory & Role-Based Developer Invitations (WP-04 / Member 4)
+ * StickyFlow Team Directory, Custom Sub-Teams & Role-Based Leadership (WP-04 / Member 4)
  * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full team-* design tokens in style.css.
- * Implements FR-012 (PM RBAC 403), FR-013 (Single & Batch Invites + Role Chips),
- * FR-014 (Shareable Join Link & Searchable Filtered Directory), and NFR-010.
+ * Implements FR-012 (PM & Delegated Leader RBAC 403), FR-013 (Single & Batch Invites),
+ * Custom Sub-Team Structure Creation (Frontend, Backend, Authentication, Custom Tracks),
+ * Leader Assignment, and Sub-Team Scoped Invitations.
  */
 
 require_once __DIR__ . '/config/database.php';
@@ -17,7 +18,7 @@ if (!$projectId) {
     $stmtFirst = $pdo->prepare("
         SELECT id FROM `projects`
         WHERE manager_id = ? OR is_sample = 1 OR id IN (
-            SELECT project_id FROM `project_members` WHERE email = ? AND status = 'active'
+            SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
         )
         ORDER BY is_sample DESC, id ASC LIMIT 1
     ");
@@ -34,46 +35,80 @@ $project = checkProjectAccess($pdo, $projectId, $user);
 if (!$project) {
     denyAccess('403 Forbidden • Project Access Denied', 'You do not have permission to view this project team.', 403);
 }
-$isPm = (bool)$project['is_pm'];
 
-function dispatchInvitationRecord(PDO $pdo, array $project, array $pmUser, string $email, string $name, string $role, string $note): void {
+$roleCtx = $project['role_ctx'];
+$isPm = (bool)$roleCtx['is_pm'];
+$isLeader = (bool)$roleCtx['is_leader'];
+$ledSubTeamIds = $roleCtx['led_sub_team_ids'];
+$subTeams = $roleCtx['sub_teams'];
+$subTeamsById = $roleCtx['sub_teams_by_id'];
+
+function syncMemberAccessRoleFromLeadership(PDO $pdo, int $projectId, int $managerId, int $targetUserId): void {
+    if ($targetUserId <= 0 || $targetUserId === $managerId) {
+        return;
+    }
+    $stmtCnt = $pdo->prepare("SELECT COUNT(*) FROM `sub_teams` WHERE `project_id` = ? AND `leader_user_id` = ?");
+    $stmtCnt->execute([$projectId, $targetUserId]);
+    $leadsCount = (int)$stmtCnt->fetchColumn();
+    $newRole = $leadsCount > 0 ? 'leader' : 'member';
+    $pdo->prepare("UPDATE `project_members` SET `access_role` = ? WHERE `project_id` = ? AND `user_id` = ? AND `access_role` != 'pm'")
+        ->execute([$newRole, $projectId, $targetUserId]);
+}
+
+function dispatchInvitationRecord(
+    PDO $pdo,
+    array $project,
+    array $inviterUser,
+    string $email,
+    string $name,
+    string $role,
+    string $note,
+    ?int $subTeamId = null,
+    string $subTeamName = 'General',
+    string $invitedAccessRole = 'member'
+): void {
     $avatarColors = ['#5795d6', '#5ca980', '#eeaf48', '#a575ca', '#d9534f', '#235c47'];
     $color = $avatarColors[array_rand($avatarColors)];
 
-    $stmtUser = $pdo->prepare("SELECT `id` FROM `users` WHERE `email` = ? LIMIT 1");
+    $stmtUser = $pdo->prepare("SELECT `id` FROM `users` WHERE LOWER(`email`) = LOWER(?) LIMIT 1");
     $stmtUser->execute([$email]);
     $targetUserId = $stmtUser->fetchColumn();
 
-    $pdo->prepare("
-        INSERT INTO `project_members` (`project_id`, `user_id`, `name`, `email`, `role`, `status`, `avatar_color`)
-        VALUES (?, ?, ?, ?, ?, 'pending', ?)
-    ")->execute([(int)$project['id'], $targetUserId ?: null, $name, $email, $role, $color]);
+    $accessRole = ($invitedAccessRole === 'leader' && $subTeamId !== null) ? 'leader' : 'member';
 
     $pdo->prepare("
-        INSERT INTO `project_invitations` (`project_id`, `sender_id`, `sender_name`, `recipient_email`, `role`, `duration`, `sprints`, `start_date`, `due_date`, `note`, `status`)
-        VALUES (?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, 'pending')
+        INSERT INTO `project_members` (`project_id`, `user_id`, `sub_team_id`, `name`, `email`, `role`, `access_role`, `status`, `avatar_color`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+    ")->execute([(int)$project['id'], $targetUserId ?: null, $subTeamId, $name, $email, $role, $accessRole, $color]);
+
+    $pdo->prepare("
+        INSERT INTO `project_invitations` (`project_id`, `sub_team_id`, `sender_id`, `sender_name`, `recipient_email`, `role`, `invited_access_role`, `duration`, `sprints`, `start_date`, `due_date`, `note`, `status`)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, 'pending')
     ")->execute([
         (int)$project['id'],
-        (int)$pmUser['id'],
-        $pmUser['name'],
+        $subTeamId,
+        (int)$inviterUser['id'],
+        $inviterUser['name'],
         $email,
         $role,
+        $accessRole,
         $project['duration'] ?? '3 Months',
         $project['sprints'] ?? '6 Bi-weekly Sprints',
         $project['due_date'] ?? null,
-        $note ?: 'You have been invited to collaborate on ' . $project['title'] . '.',
+        $note ?: 'You have been invited to join ' . $subTeamName . ' on ' . $project['title'] . '.',
     ]);
 
     if ($targetUserId) {
+        $roleSummary = $accessRole === 'leader' ? "{$role} • {$subTeamName} Leader" : "{$role} • {$subTeamName}";
         $pdo->prepare("
             INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
             VALUES (?, ?, ?, 'Project Invitation', ?, ?, 0)
         ")->execute([
             (int)$targetUserId,
-            $pmUser['name'],
+            $inviterUser['name'],
             (int)$project['id'],
-            "{$pmUser['name']} invited you to join {$project['title']} as {$role}.",
-            $role,
+            "{$inviterUser['name']} invited you to join {$project['title']} ({$subTeamName}) as {$role}" . ($accessRole === 'leader' ? ' [Sub-Team Leader]' : '') . '.',
+            $roleSummary,
         ]);
     }
 }
@@ -94,69 +129,211 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $teamRedirect = "team.php?project_id={$projectId}";
     verifyCsrfOrFail($teamRedirect, 'Back to Team');
 
-    if (!$isPm) {
-        denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can dispatch invitations or remove team members.', 403, $teamRedirect, 'Back to Team');
+    $pmOnlyActions = ['create_subteam', 'assign_subteam_leader', 'delete_subteam', 'assign_member_subteam', 'remove_member'];
+    if (in_array($action, $pmOnlyActions, true) && !$isPm) {
+        denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can manage custom sub-teams, assign leaders, or remove collaborators.', 403, $teamRedirect, 'Back to Team');
     }
 
-    if ($action === 'invite_single') {
-        $name = trim($_POST['name'] ?? '');
-        $email = strtolower(trim($_POST['email'] ?? ''));
-        $role = trim($_POST['role'] ?? 'Frontend Engineer');
-        $note = trim($_POST['note'] ?? '');
+    if ($action === 'create_subteam') {
+        $name = trim($_POST['subteam_name'] ?? '');
+        $description = trim($_POST['subteam_desc'] ?? '');
+        $allowedColors = ['#235c47', '#5795d6', '#5ca980', '#a575ca', '#eeaf48', '#d9534f'];
+        $color = in_array($_POST['subteam_color'] ?? '', $allowedColors, true) ? $_POST['subteam_color'] : '#235c47';
+        $leaderMemberId = (int)($_POST['leader_member_id'] ?? 0);
 
-        if (empty($name) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            setFlash('Please provide a valid developer name and email address.', 'error');
+        if ($name === '') {
+            setFlash('Sub-team name is required (e.g., Frontend, Backend, Authentication, or custom track).', 'error');
             redirect($teamRedirect);
         }
 
-        $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND `email` = ?");
-        $stmtCheck->execute([$projectId, $email]);
-        if ($stmtCheck->fetch()) {
-            setFlash('This developer has already been invited or is already on the team.', 'error');
-            redirect($teamRedirect);
+        $leaderUserId = null;
+        $leaderName = null;
+        $leaderMemRow = null;
+        if ($leaderMemberId > 0) {
+            $stmtL = $pdo->prepare("SELECT * FROM `project_members` WHERE `id` = ? AND `project_id` = ? AND `status` = 'active' AND `user_id` IS NOT NULL LIMIT 1");
+            $stmtL->execute([$leaderMemberId, $projectId]);
+            $leaderMemRow = $stmtL->fetch();
+            if (!$leaderMemRow) {
+                setFlash('Selected Sub-Team Leader must be an active registered member of this project.', 'error');
+                redirect($teamRedirect);
+            }
+            $leaderUserId = (int)$leaderMemRow['user_id'];
+            $leaderName = $leaderMemRow['name'];
         }
 
-        dispatchInvitationRecord($pdo, $project, $user, $email, $name, $role, $note);
-        setFlash("Invitation sent to {$email} as {$role}", 'success');
-        redirect($teamRedirect);
-    }
+        try {
+            $stmtIns = $pdo->prepare("
+                INSERT INTO `sub_teams` (`project_id`, `name`, `description`, `color`, `leader_user_id`, `leader_name`)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ");
+            $stmtIns->execute([$projectId, $name, $description ?: null, $color, $leaderUserId, $leaderName]);
+            $newSubTeamId = (int)$pdo->lastInsertId();
 
-    if ($action === 'invite_batch') {
-        $rawEmails = $_POST['batch_emails'] ?? '';
-        $role = trim($_POST['role'] ?? 'Frontend Engineer');
-        $note = trim($_POST['note'] ?? '');
+            if ($leaderMemRow) {
+                $newRole = ((int)$leaderMemRow['user_id'] === (int)$project['manager_id']) ? 'pm' : 'leader';
+                $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = ? WHERE `id` = ?")
+                    ->execute([$newSubTeamId, $newRole, (int)$leaderMemRow['id']]);
+                if ($leaderUserId !== $userId) {
+                    $pdo->prepare("
+                        INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
+                        VALUES (?, ?, ?, 'Assigned Sub-Team Leader', ?, ?, 0)
+                    ")->execute([
+                        $leaderUserId,
+                        $user['name'],
+                        $projectId,
+                        "{$user['name']} assigned you as Leader of the {$name} sub-team on {$project['title']}.",
+                        "{$name} Leader",
+                    ]);
+                }
+            }
 
-        $emails = array_values(array_unique(array_filter(
-            array_map(fn($em) => strtolower(trim($em)), preg_split('/[\n,]+/', $rawEmails)),
-            fn($em) => (bool)filter_var($em, FILTER_VALIDATE_EMAIL)
-        )));
-
-        if (empty($emails)) {
-            setFlash('Please provide at least one valid email address.', 'error');
-            redirect($teamRedirect);
-        }
-
-        $count = 0;
-        $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND `email` = ?");
-        foreach ($emails as $email) {
-            $stmtCheck->execute([$projectId, $email]);
-            if (!$stmtCheck->fetch()) {
-                $prefix = explode('@', $email)[0];
-                $cleanName = ucwords(preg_replace('/[._-]+/', ' ', $prefix));
-                dispatchInvitationRecord($pdo, $project, $user, $email, $cleanName, $role, $note);
-                $count++;
+            logActivity($pdo, $projectId, $user['name'], 'subteam_created', "Created custom sub-team \"{$name}\"" . ($leaderName ? " led by {$leaderName}" : ''));
+            setFlash("Custom sub-team \"{$name}\" created" . ($leaderName ? " with {$leaderName} as Leader." : '.'), 'success');
+        } catch (PDOException $ex) {
+            if ((string)$ex->getCode() === '23000') {
+                setFlash("A sub-team named \"{$name}\" already exists on this board.", 'error');
+            } else {
+                setFlash('Could not create sub-team: ' . $ex->getMessage(), 'error');
             }
         }
-        setFlash("Sent batch invitations to {$count} developer(s)", 'success');
         redirect($teamRedirect);
     }
 
-    if ($action === 'resend_invite') {
-        $email = strtolower(trim($_POST['email'] ?? ''));
-        if ($email) {
-            $pdo->prepare("UPDATE `project_invitations` SET `created_at` = NOW(), `status` = 'pending' WHERE `project_id` = ? AND `recipient_email` = ?")
-                ->execute([$projectId, $email]);
-            setFlash("Invitation reminder re-sent to {$email}", 'success');
+    if ($action === 'assign_subteam_leader') {
+        $subTeamId = (int)($_POST['sub_team_id'] ?? 0);
+        $leaderMemberId = (int)($_POST['leader_member_id'] ?? 0);
+        $stmtSt = $pdo->prepare("SELECT * FROM `sub_teams` WHERE `id` = ? AND `project_id` = ? LIMIT 1");
+        $stmtSt->execute([$subTeamId, $projectId]);
+        $targetSt = $stmtSt->fetch();
+        if (!$targetSt) {
+            setFlash('Sub-team not found.', 'error');
+            redirect($teamRedirect);
+        }
+
+        $oldLeaderUserId = $targetSt['leader_user_id'] !== null ? (int)$targetSt['leader_user_id'] : 0;
+
+        if ($leaderMemberId <= 0) {
+            $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `id` = ?")
+                ->execute([$subTeamId]);
+            if ($oldLeaderUserId > 0) {
+                syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], $oldLeaderUserId);
+            }
+            logActivity($pdo, $projectId, $user['name'], 'subteam_leader_cleared', "Cleared leader assignment on {$targetSt['name']}");
+            setFlash("Cleared leader assignment for {$targetSt['name']}.", 'success');
+            redirect($teamRedirect);
+        }
+
+        $stmtMemRow = $pdo->prepare("SELECT * FROM `project_members` WHERE `id` = ? AND `project_id` = ? AND `status` = 'active' AND `user_id` IS NOT NULL LIMIT 1");
+        $stmtMemRow->execute([$leaderMemberId, $projectId]);
+        $memRow = $stmtMemRow->fetch();
+        if (!$memRow) {
+            setFlash('Sub-Team Leader must be an active team member.', 'error');
+            redirect($teamRedirect);
+        }
+
+        $newLeaderUserId = (int)$memRow['user_id'];
+        $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = ?, `leader_name` = ? WHERE `id` = ?")
+            ->execute([$newLeaderUserId, $memRow['name'], $subTeamId]);
+
+        $newRole = ($newLeaderUserId === (int)$project['manager_id']) ? 'pm' : 'leader';
+        $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = COALESCE(`sub_team_id`, ?), `access_role` = ? WHERE `id` = ?")
+            ->execute([$subTeamId, $newRole, (int)$memRow['id']]);
+        if (empty($memRow['sub_team_id'])) {
+            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ? WHERE `id` = ?")->execute([$subTeamId, (int)$memRow['id']]);
+        }
+
+        if ($oldLeaderUserId > 0 && $oldLeaderUserId !== $newLeaderUserId) {
+            syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], $oldLeaderUserId);
+        }
+
+        if ($newLeaderUserId !== $userId) {
+            $pdo->prepare("
+                INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
+                VALUES (?, ?, ?, 'Assigned Sub-Team Leader', ?, ?, 0)
+            ")->execute([
+                $newLeaderUserId,
+                $user['name'],
+                $projectId,
+                "{$user['name']} promoted you to Sub-Team Leader for {$targetSt['name']} on {$project['title']}.",
+                "{$targetSt['name']} Leader",
+            ]);
+        }
+
+        logActivity($pdo, $projectId, $user['name'], 'subteam_leader_assigned', "Assigned {$memRow['name']} as Leader of {$targetSt['name']}");
+        setFlash("{$memRow['name']} is now Leader of {$targetSt['name']}.", 'success');
+        redirect($teamRedirect);
+    }
+
+    if ($action === 'delete_subteam') {
+        $subTeamId = (int)($_POST['sub_team_id'] ?? 0);
+        $stmtSt = $pdo->prepare("SELECT * FROM `sub_teams` WHERE `id` = ? AND `project_id` = ? LIMIT 1");
+        $stmtSt->execute([$subTeamId, $projectId]);
+        $targetSt = $stmtSt->fetch();
+        if ($targetSt) {
+            $oldLeaderId = $targetSt['leader_user_id'] !== null ? (int)$targetSt['leader_user_id'] : 0;
+            $pdo->prepare("DELETE FROM `sub_teams` WHERE `id` = ? AND `project_id` = ?")->execute([$subTeamId, $projectId]);
+            if ($oldLeaderId > 0) {
+                syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], $oldLeaderId);
+            }
+            logActivity($pdo, $projectId, $user['name'], 'subteam_deleted', "Removed custom sub-team \"{$targetSt['name']}\" (tasks/members kept in General)");
+            setFlash("Sub-team \"{$targetSt['name']}\" removed. Tasks & members moved to General.", 'success');
+        }
+        redirect($teamRedirect);
+    }
+
+    if ($action === 'assign_member_subteam') {
+        $memberId = (int)($_POST['member_id'] ?? 0);
+        $targetSubTeamId = (int)($_POST['sub_team_id'] ?? 0);
+        $targetTier = ($_POST['access_role'] ?? 'member') === 'leader' ? 'leader' : 'member';
+
+        $stmtMemRow = $pdo->prepare("SELECT * FROM `project_members` WHERE `id` = ? AND `project_id` = ? LIMIT 1");
+        $stmtMemRow->execute([$memberId, $projectId]);
+        $memRow = $stmtMemRow->fetch();
+        if (!$memRow) {
+            setFlash('Member record not found.', 'error');
+            redirect($teamRedirect);
+        }
+
+        if ($targetSubTeamId > 0 && !isset($subTeamsById[$targetSubTeamId])) {
+            setFlash('Invalid sub-team selected.', 'error');
+            redirect($teamRedirect);
+        }
+        $subTeamVal = $targetSubTeamId > 0 ? $targetSubTeamId : null;
+        $memUserId = $memRow['user_id'] !== null ? (int)$memRow['user_id'] : 0;
+
+        if ($targetTier === 'leader' && ($subTeamVal === null || $memUserId <= 0 || $memRow['status'] !== 'active')) {
+            setFlash('To assign a Sub-Team Leader, select a sub-team for an active registered member.', 'error');
+            redirect($teamRedirect);
+        }
+
+        if ($memUserId === (int)$project['manager_id']) {
+            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'pm' WHERE `id` = ?")
+                ->execute([$subTeamVal, $memberId]);
+            setFlash('Updated Project Manager track affiliation.', 'success');
+            redirect($teamRedirect);
+        }
+
+        if ($targetTier === 'leader') {
+            $oldLeaderId = $subTeamsById[$subTeamVal]['leader_user_id'] ?? null;
+            $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = ?, `leader_name` = ? WHERE `id` = ? AND `project_id` = ?")
+                ->execute([$memUserId, $memRow['name'], $subTeamVal, $projectId]);
+            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'leader' WHERE `id` = ?")
+                ->execute([$subTeamVal, $memberId]);
+            if ($oldLeaderId && (int)$oldLeaderId !== $memUserId) {
+                syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], (int)$oldLeaderId);
+            }
+            $stName = $subTeamsById[$subTeamVal]['name'];
+            setFlash("{$memRow['name']} assigned to {$stName} as Sub-Team Leader.", 'success');
+        } else {
+            // If this member previously led a sub-team, clear leadership when set to regular member
+            if ($memUserId > 0) {
+                $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `project_id` = ? AND `leader_user_id` = ?")
+                    ->execute([$projectId, $memUserId]);
+            }
+            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'member' WHERE `id` = ?")
+                ->execute([$subTeamVal, $memberId]);
+            $stName = $subTeamVal ? $subTeamsById[$subTeamVal]['name'] : 'General / Shared';
+            setFlash("{$memRow['name']} assigned to {$stName} (Member).", 'success');
         }
         redirect($teamRedirect);
     }
@@ -164,25 +341,158 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'remove_member') {
         $memberId = (int)($_POST['member_id'] ?? 0);
         if ($memberId > 0) {
-            $pdo->prepare("DELETE FROM `project_members` WHERE `id` = ? AND `project_id` = ? AND (`user_id` IS NULL OR `user_id` != ?)")
-                ->execute([$memberId, $projectId, $userId]);
-            setFlash('Team member removed', 'success');
+            $stmtM = $pdo->prepare("SELECT * FROM `project_members` WHERE `id` = ? AND `project_id` = ? LIMIT 1");
+            $stmtM->execute([$memberId, $projectId]);
+            $mRow = $stmtM->fetch();
+            if ($mRow && ((int)($mRow['user_id'] ?? 0) !== $userId)) {
+                if (!empty($mRow['user_id'])) {
+                    $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `project_id` = ? AND `leader_user_id` = ?")
+                        ->execute([$projectId, (int)$mRow['user_id']]);
+                }
+                $pdo->prepare("DELETE FROM `project_members` WHERE `id` = ? AND `project_id` = ?")->execute([$memberId, $projectId]);
+                setFlash('Team member removed', 'success');
+            }
         }
         redirect($teamRedirect);
+    }
+
+    // Actions available to BOTH PM and Delegated Sub-Team Leaders
+    if (in_array($action, ['invite_single', 'invite_batch', 'resend_invite'], true)) {
+        if (!$isPm && !$isLeader) {
+            denyAccess('403 Forbidden • Invitation Permission Required', 'Only the Project Manager or a Sub-Team Leader can send invitations.', 403, $teamRedirect, 'Back to Team');
+        }
+
+        if ($action === 'resend_invite') {
+            $email = strtolower(trim($_POST['email'] ?? ''));
+            if ($email) {
+                $stmtMemCheck = $pdo->prepare("SELECT `sub_team_id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?) LIMIT 1");
+                $stmtMemCheck->execute([$projectId, $email]);
+                $invRowSubTeam = $stmtMemCheck->fetchColumn();
+                $invSubId = $invRowSubTeam ? (int)$invRowSubTeam : null;
+                if (!$isPm && ($invSubId === null || !in_array($invSubId, $ledSubTeamIds, true))) {
+                    denyAccess('403 Forbidden • Sub-Team Invite Scope Denied', 'Sub-Team Leaders may only resend invites belonging to their own sub-team.', 403, $teamRedirect, 'Back to Team');
+                }
+                $pdo->prepare("UPDATE `project_invitations` SET `created_at` = NOW(), `status` = 'pending' WHERE `project_id` = ? AND LOWER(`recipient_email`) = LOWER(?)")
+                    ->execute([$projectId, $email]);
+                setFlash("Invitation reminder re-sent to {$email}", 'success');
+            }
+            redirect($teamRedirect);
+        }
+
+        $targetSubIdRaw = (int)($_POST['sub_team_id'] ?? 0);
+        $targetSubId = $targetSubIdRaw > 0 ? $targetSubIdRaw : null;
+        $requestedTier = ($_POST['invited_access_role'] ?? 'member') === 'leader' ? 'leader' : 'member';
+
+        if (!$isPm) {
+            if ($targetSubId === null || !in_array($targetSubId, $ledSubTeamIds, true)) {
+                denyAccess('403 Forbidden • Sub-Team Invite Scope Denied', 'Sub-Team Leaders may only invite developers into a sub-team they lead.', 403, $teamRedirect, 'Back to Team');
+            }
+            if ($requestedTier === 'leader') {
+                denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can appoint another Sub-Team Leader.', 403, $teamRedirect, 'Back to Team');
+            }
+        } elseif ($targetSubId !== null && !isset($subTeamsById[$targetSubId])) {
+            setFlash('Invalid sub-team selected for invitation.', 'error');
+            redirect($teamRedirect);
+        }
+
+        $targetSubName = ($targetSubId !== null && isset($subTeamsById[$targetSubId])) ? $subTeamsById[$targetSubId]['name'] : 'General';
+        if ($requestedTier === 'leader' && $targetSubId === null) {
+            $requestedTier = 'member';
+        }
+
+        if ($action === 'invite_single') {
+            $name = trim($_POST['name'] ?? '');
+            $email = strtolower(trim($_POST['email'] ?? ''));
+            $role = trim($_POST['role'] ?? 'Frontend Engineer');
+            $note = trim($_POST['note'] ?? '');
+
+            if (empty($name) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                setFlash('Please provide a valid developer name and email address.', 'error');
+                redirect($teamRedirect);
+            }
+
+            $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?)");
+            $stmtCheck->execute([$projectId, $email]);
+            if ($stmtCheck->fetch()) {
+                setFlash('This developer has already been invited or is already on the team.', 'error');
+                redirect($teamRedirect);
+            }
+
+            dispatchInvitationRecord($pdo, $project, $user, $email, $name, $role, $note, $targetSubId, $targetSubName, $requestedTier);
+            setFlash("Invitation sent to {$email} for {$targetSubName} ({$role})", 'success');
+            redirect($teamRedirect);
+        }
+
+        if ($action === 'invite_batch') {
+            $rawEmails = $_POST['batch_emails'] ?? '';
+            $role = trim($_POST['role'] ?? 'Frontend Engineer');
+            $note = trim($_POST['note'] ?? '');
+
+            $emails = array_values(array_unique(array_filter(
+                array_map(fn($em) => strtolower(trim($em)), preg_split('/[\n,]+/', $rawEmails)),
+                fn($em) => (bool)filter_var($em, FILTER_VALIDATE_EMAIL)
+            )));
+
+            if (empty($emails)) {
+                setFlash('Please provide at least one valid email address.', 'error');
+                redirect($teamRedirect);
+            }
+
+            $count = 0;
+            $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?)");
+            foreach ($emails as $email) {
+                $stmtCheck->execute([$projectId, $email]);
+                if (!$stmtCheck->fetch()) {
+                    $prefix = explode('@', $email)[0];
+                    $cleanName = ucwords(preg_replace('/[._-]+/', ' ', $prefix));
+                    dispatchInvitationRecord($pdo, $project, $user, $email, $cleanName, $role, $note, $targetSubId, $targetSubName, 'member');
+                    $count++;
+                }
+            }
+            setFlash("Sent batch invitations to {$count} developer(s) for {$targetSubName}", 'success');
+            redirect($teamRedirect);
+        }
     }
 }
 
 $statusFilter = $_GET['status'] ?? 'all';
-$sqlMembers = "SELECT * FROM `project_members` WHERE `project_id` = ?";
+$sqlMembers = "
+    SELECT pm.*, st.name AS sub_team_name, st.color AS sub_team_color, st.leader_user_id AS sub_team_leader_user_id
+    FROM `project_members` pm
+    LEFT JOIN `sub_teams` st ON st.id = pm.sub_team_id
+    WHERE pm.project_id = ?
+";
 $params = [$projectId];
 if (in_array($statusFilter, ['active', 'pending'], true)) {
-    $sqlMembers .= " AND `status` = ?";
+    $sqlMembers .= " AND pm.status = ?";
     $params[] = $statusFilter;
 }
-$sqlMembers .= " ORDER BY `status` ASC, `id` ASC";
+$sqlMembers .= " ORDER BY CASE WHEN pm.access_role = 'pm' THEN 0 WHEN pm.access_role = 'leader' THEN 1 ELSE 2 END, pm.status ASC, pm.id ASC";
 $stmtMem = $pdo->prepare($sqlMembers);
 $stmtMem->execute($params);
 $members = $stmtMem->fetchAll();
+
+// Active members eligible to lead a sub-team
+$eligibleLeaders = array_values(array_filter($members, fn($m) => $m['status'] === 'active' && !empty($m['user_id'])));
+
+// Count members & tasks per sub-team for summary cards
+$subTeamStats = [];
+foreach ($subTeams as $st) {
+    $subTeamStats[(int)$st['id']] = ['members' => 0, 'tasks' => 0];
+}
+foreach ($members as $m) {
+    if (!empty($m['sub_team_id']) && isset($subTeamStats[(int)$m['sub_team_id']])) {
+        $subTeamStats[(int)$m['sub_team_id']]['members']++;
+    }
+}
+$stmtStTasks = $pdo->prepare("SELECT `sub_team_id`, COUNT(*) AS cnt FROM `task_cards` WHERE `project_id` = ? AND `sub_team_id` IS NOT NULL GROUP BY `sub_team_id`");
+$stmtStTasks->execute([$projectId]);
+foreach ($stmtStTasks->fetchAll() as $row) {
+    $stId = (int)$row['sub_team_id'];
+    if (isset($subTeamStats[$stId])) {
+        $subTeamStats[$stId]['tasks'] = (int)$row['cnt'];
+    }
+}
 
 $stmtCounts = $pdo->prepare("
     SELECT COUNT(*) AS total,
@@ -195,7 +505,7 @@ $counts = $stmtCounts->fetch();
 
 $joinLink = appUrl("index.php?join={$projectId}");
 
-$pageTitle = 'StickyFlow — Team & Invitations';
+$pageTitle = 'StickyFlow — Team & Sub-Teams';
 $activePage = 'team';
 $activeProjectId = $projectId;
 include __DIR__ . '/includes/header.php';
@@ -207,19 +517,27 @@ include __DIR__ . '/includes/header.php';
       <div class="team-banner-title">
         <div class="eyebrow">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-          Team &amp; Access Management
+          Role-Based Team Hierarchy &amp; Access Control
         </div>
-        <h2>Team Roster &amp; Invites &bull; <?= e($project['title']) ?></h2>
-        <p>Assemble your squad, assign project roles, and track invitation responses.</p>
+        <h2>Team Structure &amp; Invites &bull; <?= e($project['title']) ?></h2>
+        <p>Create custom sub-teams, appoint Sub-Team Leaders, and manage track-scoped board access.</p>
       </div>
 
-      <div class="pm-status-banner <?= $isPm ? 'is-pm' : '' ?>">
+      <div class="pm-status-banner <?= ($isPm || $isLeader) ? 'is-pm' : '' ?>">
         <div class="pm-icon-wrap">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
         <div>
-          <strong><?= $isPm ? 'Project Manager (Full Control)' : 'Team Contributor (Read-Only)' ?></strong>
-          <span><?= $isPm ? 'You can invite new collaborators, resend offers, and manage the squad.' : 'Only ' . e($project['manager_name']) . ' can add or remove board collaborators (FR-012).' ?></span>
+          <?php if ($isPm): ?>
+            <strong>Project Manager (Full Control)</strong>
+            <span>Create custom sub-teams, assign Sub-Team Leaders, and manage all tracks &amp; invites.</span>
+          <?php elseif ($isLeader): ?>
+            <strong><?= e($roleCtx['badge']) ?> (Delegated Track Lead)</strong>
+            <span>Manage cards &amp; override WIP locks in your sub-team, and invite developers to your track.</span>
+          <?php else: ?>
+            <strong><?= e($roleCtx['badge']) ?> (Scoped Access)</strong>
+            <span>Board &amp; analytics access is scoped to your assigned sub-team. Only <?= e($project['manager_name']) ?> or a track Leader can invite members.</span>
+          <?php endif; ?>
         </div>
       </div>
     </div>
@@ -235,26 +553,171 @@ include __DIR__ . '/includes/header.php';
       <strong><?= (int)($counts['active_count'] ?? 0) ?></strong>
     </div>
     <div class="team-metric-card">
+      <span>Custom Sub-Teams</span>
+      <strong id="subTeamCountMetric"><?= count($subTeams) ?></strong>
+    </div>
+    <div class="team-metric-card">
       <span>Pending Invites</span>
       <strong><?= (int)($counts['pending_count'] ?? 0) ?></strong>
     </div>
-    <div class="team-metric-card">
-      <span>Target Delivery</span>
-      <strong style="font-size:20px;"><?= e(!empty($project['due_date']) ? date('M j, Y', strtotime($project['due_date'])) : 'Feb 28, 2027') ?></strong>
+  </section>
+
+  <!-- Custom Sub-Team Structure & Leadership Management -->
+  <section class="team-card subteams-section" id="subTeamsStructureSection">
+    <div class="team-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
+      <div>
+        <h3>Custom Sub-Teams &amp; Track Leaders</h3>
+        <p>
+          <?= $isPm
+              ? 'Define any custom sub-team structure (Frontend, Backend, Authentication, QA, etc.) and appoint a Sub-Team Leader per track.'
+              : 'Your board access follows this hierarchy: Leaders manage their sub-team; Members view only their assigned track + General.' ?>
+        </p>
+      </div>
+      <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>">Your Role: <?= e($roleCtx['badge']) ?></span>
     </div>
+
+    <?php if ($isPm): ?>
+      <form method="POST" action="team.php?project_id=<?= $projectId ?>" id="createSubTeamForm" class="subteam-creator-box">
+        <?= csrfField() ?>
+        <input type="hidden" name="action" value="create_subteam">
+        <div class="subteam-creator-top">
+          <div class="role-chips-box" style="margin:0;">
+            <span class="role-chips-label">Starter Presets (or type any custom name):</span>
+            <div class="role-chips-list">
+              <?php
+                $presets = [
+                    ['Frontend', 'UI components, styling, and browser interactions.', '#5795d6'],
+                    ['Backend', 'Server logic, database queries, and workflow rules.', '#5ca980'],
+                    ['Authentication', 'Sign in, registration, tokens, and session guards.', '#a575ca'],
+                    ['QA & Testing', 'Automated verification, bug triage, and checks.', '#eeaf48'],
+                    ['DevOps & Infra', 'Deployment pipelines, servers, and backups.', '#235c47'],
+                ];
+                foreach ($presets as [$pName, $pDesc, $pCol]):
+              ?>
+                <button type="button" class="role-chip-btn subteam-template-chip" data-template="<?= e($pName) ?>" onclick="InvitesView.fillSubTeamTemplate('<?= e(addslashes($pName)) ?>', '<?= e(addslashes($pDesc)) ?>', '<?= e($pCol) ?>')">+ <?= e($pName) ?></button>
+              <?php endforeach; ?>
+            </div>
+          </div>
+        </div>
+
+        <div class="subteam-creator-fields">
+          <label class="field">
+            <span>Sub-Team Name *</span>
+            <input type="text" name="subteam_name" id="newSubTeamName" placeholder="e.g. Frontend, Authentication, Payments..." required>
+          </label>
+          <label class="field">
+            <span>Assign Track Leader (Optional)</span>
+            <select name="leader_member_id" id="newSubTeamLeader">
+              <option value="0">&mdash; Assign later &mdash;</option>
+              <?php foreach ($eligibleLeaders as $el): ?>
+                <option value="<?= (int)$el['id'] ?>"><?= e($el['name']) ?> (<?= e($el['role']) ?>)</option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label class="field">
+            <span>Track Color</span>
+            <select name="subteam_color" id="newSubTeamColor">
+              <option value="#5795d6">Sky Blue</option>
+              <option value="#5ca980">Mint Green</option>
+              <option value="#a575ca">Lilac Purple</option>
+              <option value="#eeaf48">Amber Gold</option>
+              <option value="#d9534f">Coral Red</option>
+              <option value="#235c47" selected>Forest Green</option>
+            </select>
+          </label>
+          <label class="field subteam-desc-field">
+            <span>Scope Description (Optional)</span>
+            <input type="text" name="subteam_desc" id="newSubTeamDesc" placeholder="What does this sub-team own?">
+          </label>
+          <div style="display:flex;align-items:flex-end;">
+            <button type="submit" class="button primary" id="createSubTeamBtn" style="white-space:nowrap;">+ Create Sub-Team</button>
+          </div>
+        </div>
+      </form>
+    <?php endif; ?>
+
+    <?php if (!empty($subTeams)): ?>
+      <div class="subteams-grid">
+        <?php foreach ($subTeams as $st):
+          $stId = (int)$st['id'];
+          $stats = $subTeamStats[$stId] ?? ['members' => 0, 'tasks' => 0];
+          $isMyLed = in_array($stId, $ledSubTeamIds, true);
+          $isMyAssigned = ($roleCtx['assigned_sub_team_id'] === $stId);
+        ?>
+          <div class="subteam-card <?= $isMyLed ? 'subteam-mine-lead' : ($isMyAssigned ? 'subteam-mine' : '') ?>" style="--subteam-color:<?= e($st['color'] ?: '#235c47') ?>;">
+            <div class="subteam-card-head">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                <span class="subteam-dot" style="background:<?= e($st['color'] ?: '#235c47') ?>;"></span>
+                <h4 style="margin:0;"><?= e($st['name']) ?></h4>
+              </div>
+              <span class="subteam-counts-pill"><?= (int)$stats['members'] ?> members &bull; <?= (int)$stats['tasks'] ?> tasks</span>
+            </div>
+
+            <?php if (!empty($st['description'])): ?>
+              <p class="subteam-card-desc"><?= e($st['description']) ?></p>
+            <?php endif; ?>
+
+            <div class="subteam-leader-row">
+              <span class="subteam-leader-label">Leader:</span>
+              <?php if (!empty($st['leader_name'])): ?>
+                <strong class="subteam-leader-chip">&#9733; <?= e($st['leader_name']) ?></strong>
+              <?php else: ?>
+                <span style="color:var(--muted);font-size:12px;">Unassigned</span>
+              <?php endif; ?>
+            </div>
+
+            <?php if ($isPm): ?>
+              <div class="subteam-pm-controls">
+                <form method="POST" action="team.php?project_id=<?= $projectId ?>" class="subteam-assign-leader-form">
+                  <?= csrfField() ?>
+                  <input type="hidden" name="action" value="assign_subteam_leader">
+                  <input type="hidden" name="sub_team_id" value="<?= $stId ?>">
+                  <select name="leader_member_id" aria-label="Select Leader for <?= e($st['name']) ?>">
+                    <option value="0">&mdash; No Leader &mdash;</option>
+                    <?php foreach ($eligibleLeaders as $el): ?>
+                      <option value="<?= (int)$el['id'] ?>" <?= ((int)$el['user_id'] === (int)($st['leader_user_id'] ?? 0)) ? 'selected' : '' ?>>
+                        <?= e($el['name']) ?>
+                      </option>
+                    <?php endforeach; ?>
+                  </select>
+                  <button type="submit" class="roster-btn">Set Leader</button>
+                </form>
+
+                <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete sub-team &ldquo;<?= e(addslashes($st['name'])) ?>&rdquo;? Its cards &amp; members will move to General.');">
+                  <?= csrfField() ?>
+                  <input type="hidden" name="action" value="delete_subteam">
+                  <input type="hidden" name="sub_team_id" value="<?= $stId ?>">
+                  <button type="submit" class="roster-btn danger-text" title="Delete sub-team">&times;</button>
+                </form>
+              </div>
+            <?php endif; ?>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    <?php else: ?>
+      <div class="roster-empty" style="margin-top:12px;">
+        No custom sub-teams configured yet. <?= $isPm ? 'Use the creator above to define tracks like Frontend, Backend, or Authentication.' : 'The PM can create custom sub-teams here.' ?>
+      </div>
+    <?php endif; ?>
   </section>
 
   <div class="team-content-grid">
-    <!-- Left: Dispatch Developer Invitations (PM Only per FR-012) -->
+    <!-- Left: Dispatch Developer Invitations (PM or Sub-Team Leader) -->
     <div class="team-card">
       <div class="team-card-header">
         <div>
           <h3>Dispatch Developer Invitations</h3>
-          <p><?= $isPm ? 'Invite engineers and designers to join your Kanban workspace.' : 'Project Manager permissions required to invite or remove members.' ?></p>
+          <p>
+            <?= $isPm
+                ? 'Invite engineers into any sub-team (or General) as Members or Sub-Team Leaders.'
+                : ($isLeader
+                    ? 'Invite developers directly into your led sub-team (' . e(implode(', ', array_map(fn($s) => $s['name'], $roleCtx['led_sub_teams']))) . ').'
+                    : 'Project Manager or Sub-Team Leader permissions required to invite developers.') ?>
+          </p>
         </div>
       </div>
 
-      <?php if ($isPm): ?>
+      <?php if ($isPm || $isLeader): ?>
         <div class="team-mode-tabs">
           <button type="button" id="modeBtnSingle" class="active" onclick="InvitesView.setMode('single')">Single Developer</button>
           <button type="button" id="modeBtnBatch" onclick="InvitesView.setMode('batch')">Batch / Multiple</button>
@@ -284,13 +747,43 @@ include __DIR__ . '/includes/header.php';
             </label>
           </div>
 
+          <div style="display:grid; grid-template-columns:<?= $isPm ? '1fr 1fr' : '1fr' ?>; gap:10px;">
+            <label class="field">
+              <span>Target Sub-Team</span>
+              <select name="sub_team_id" id="invSubTeamSelect">
+                <?php if ($isPm): ?>
+                  <option value="0">General / Shared Board</option>
+                  <?php foreach ($subTeams as $st): ?>
+                    <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?></option>
+                  <?php endforeach; ?>
+                <?php else: ?>
+                  <?php foreach ($roleCtx['led_sub_teams'] as $st): ?>
+                    <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?> (Your Track)</option>
+                  <?php endforeach; ?>
+                <?php endif; ?>
+              </select>
+            </label>
+
+            <?php if ($isPm): ?>
+              <label class="field">
+                <span>Access Level</span>
+                <select name="invited_access_role" id="invAccessRoleSelect">
+                  <option value="member" selected>Sub-Team Member</option>
+                  <option value="leader">Sub-Team Leader</option>
+                </select>
+              </label>
+            <?php else: ?>
+              <input type="hidden" name="invited_access_role" value="member">
+            <?php endif; ?>
+          </div>
+
           <div class="field">
-            <span>Assigned Role</span>
+            <span>Assigned Role Title</span>
             <input type="text" name="role" id="invDevRole" value="Frontend Engineer" required>
             <div class="role-chips-box">
               <span class="role-chips-label">Quick Roles:</span>
               <div class="role-chips-list">
-                <?php foreach (['Frontend Engineer', 'Backend Engineer', 'UI/UX Designer', 'Fullstack Engineer', 'QA Engineer'] as $rChip): ?>
+                <?php foreach (['Frontend Engineer', 'Backend Engineer', 'Auth Engineer', 'UI/UX Designer', 'QA Engineer'] as $rChip): ?>
                   <button type="button" class="role-chip-btn <?= $rChip === 'Frontend Engineer' ? 'selected' : '' ?>" onclick="InvitesView.setRole('<?= e($rChip) ?>', this)">+ <?= e($rChip) ?></button>
                 <?php endforeach; ?>
               </div>
@@ -298,8 +791,8 @@ include __DIR__ . '/includes/header.php';
           </div>
 
           <label class="field">
-            <span>Personal Note from PM (Optional)</span>
-            <textarea name="note" id="invDevNote" rows="2" placeholder="Hey! We'd love your skills to help drive the sprint release forward..."></textarea>
+            <span>Personal Note (Optional)</span>
+            <textarea name="note" id="invDevNote" rows="2" placeholder="Hey! We'd love your skills in this sub-team..."></textarea>
           </label>
 
           <button type="submit" class="button primary" style="width:100%;">
@@ -309,7 +802,7 @@ include __DIR__ . '/includes/header.php';
         </form>
       <?php else: ?>
         <div class="auth-alert info" style="margin-bottom:0;">
-          <strong>Contributor Access View (FR-012):</strong> Only the Project Manager (<b><?= e($project['manager_name']) ?></b>) may send invitations or remove collaborators.
+          <strong>Contributor Access View (FR-012):</strong> Only the Project Manager (<b><?= e($project['manager_name']) ?></b>) or an assigned Sub-Team Leader may send invitations.
         </div>
       <?php endif; ?>
 
@@ -327,32 +820,57 @@ include __DIR__ . '/includes/header.php';
       </div>
     </div>
 
-    <!-- Right: Team Directory & Invites Panel -->
+    <!-- Right: Team Directory & Sub-Team Assignments -->
     <div class="team-card">
       <div class="team-card-header">
         <div>
-          <h3>Team Directory &amp; Invites</h3>
-          <p>Roster of active developers and outstanding invites</p>
+          <h3>Team Directory &amp; Role Assignments</h3>
+          <p>Roster of active collaborators, sub-team membership, and leadership tiers</p>
         </div>
       </div>
 
       <div class="roster-toolbar">
         <div class="roster-search">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-          <input type="text" id="teamSearchInput" placeholder="Search team by name, email or role..." oninput="InvitesView.filterRoster()">
+          <input type="text" id="teamSearchInput" placeholder="Search by name, email, role or sub-team..." oninput="InvitesView.filterRoster()">
         </div>
 
-        <div class="roster-filters">
-          <a href="team.php?project_id=<?= $projectId ?>&status=all" class="roster-filter-btn <?= $statusFilter === 'all' ? 'active' : '' ?>">All</a>
-          <a href="team.php?project_id=<?= $projectId ?>&status=active" class="roster-filter-btn <?= $statusFilter === 'active' ? 'active' : '' ?>">Active</a>
-          <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="roster-filter-btn <?= $statusFilter === 'pending' ? 'active' : '' ?>">Pending</a>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="teamSubTeamFilter" class="select-dropdown" style="min-height:32px;font-size:12px;" onchange="InvitesView.filterRoster()">
+            <option value="all">All Sub-Teams</option>
+            <option value="general">General</option>
+            <?php foreach ($subTeams as $st): ?>
+              <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+
+          <div class="roster-filters">
+            <a href="team.php?project_id=<?= $projectId ?>&status=all" class="roster-filter-btn <?= $statusFilter === 'all' ? 'active' : '' ?>">All</a>
+            <a href="team.php?project_id=<?= $projectId ?>&status=active" class="roster-filter-btn <?= $statusFilter === 'active' ? 'active' : '' ?>">Active</a>
+            <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="roster-filter-btn <?= $statusFilter === 'pending' ? 'active' : '' ?>">Pending</a>
+          </div>
         </div>
       </div>
 
       <div class="roster-list">
         <?php if (!empty($members)): ?>
-          <?php foreach ($members as $m): $isActive = $m['status'] === 'active'; $roleCls = resolveRoleBadgeClass($m['role']); ?>
-            <div class="roster-item" data-search="<?= e(strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'])) ?>">
+          <?php foreach ($members as $m):
+            $isActive = $m['status'] === 'active';
+            $roleCls = resolveRoleBadgeClass($m['role']);
+            $mSubId = !empty($m['sub_team_id']) ? (int)$m['sub_team_id'] : null;
+            $mSubName = $m['sub_team_name'] ?? 'General';
+            $mSubColor = $m['sub_team_color'] ?? '#777b75';
+            $mTier = $m['access_role'] ?? 'member';
+            if ((int)($m['user_id'] ?? 0) === (int)$project['manager_id']) {
+                $mTier = 'pm';
+            } elseif (!empty($m['user_id']) && !empty($m['sub_team_leader_user_id']) && (int)$m['user_id'] === (int)$m['sub_team_leader_user_id']) {
+                $mTier = 'leader';
+            }
+            $canResend = $isPm || ($isLeader && $mSubId !== null && in_array($mSubId, $ledSubTeamIds, true));
+          ?>
+            <div class="roster-item"
+                 data-subteam="<?= $mSubId ?: 'general' ?>"
+                 data-search="<?= e(strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'] . ' ' . $mSubName . ' ' . $mTier)) ?>">
               <div class="roster-user-info">
                 <div class="dev-avatar" style="background:<?= e($m['avatar_color'] ?: '#5795d6') ?>;">
                   <?= e(strtoupper(substr($m['name'] ?: 'D', 0, 1))) ?>
@@ -364,11 +882,38 @@ include __DIR__ . '/includes/header.php';
               </div>
 
               <div class="roster-badges">
+                <span class="subteam-pill" style="--st-col:<?= e($mSubColor) ?>;"><?= e($mSubName) ?></span>
+                <?php if ($mTier === 'pm'): ?>
+                  <span class="role-tier-pill tier-pm">PM</span>
+                <?php elseif ($mTier === 'leader'): ?>
+                  <span class="role-tier-pill tier-leader">&#9733; Leader</span>
+                <?php else: ?>
+                  <span class="role-tier-pill tier-member">Member</span>
+                <?php endif; ?>
                 <span class="role-badge <?= e($roleCls) ?>"><?= e($m['role']) ?></span>
                 <span class="status-badge <?= $isActive ? 'status-active' : 'status-pending' ?>"><?= e($m['status']) ?></span>
 
                 <div class="roster-actions">
-                  <?php if ($isPm && !$isActive): ?>
+                  <?php if ($isPm && $isActive && (int)($m['user_id'] ?? 0) !== (int)$project['manager_id'] && !empty($subTeams)): ?>
+                    <form method="POST" action="team.php?project_id=<?= $projectId ?>" class="roster-assign-form">
+                      <?= csrfField() ?>
+                      <input type="hidden" name="action" value="assign_member_subteam">
+                      <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                      <select name="sub_team_id" title="Sub-Team">
+                        <option value="0" <?= !$mSubId ? 'selected' : '' ?>>General</option>
+                        <?php foreach ($subTeams as $st): ?>
+                          <option value="<?= (int)$st['id'] ?>" <?= $mSubId === (int)$st['id'] ? 'selected' : '' ?>><?= e($st['name']) ?></option>
+                        <?php endforeach; ?>
+                      </select>
+                      <select name="access_role" title="Access Role">
+                        <option value="member" <?= $mTier !== 'leader' ? 'selected' : '' ?>>Member</option>
+                        <option value="leader" <?= $mTier === 'leader' ? 'selected' : '' ?>>Leader</option>
+                      </select>
+                      <button type="submit" class="roster-btn">Save</button>
+                    </form>
+                  <?php endif; ?>
+
+                  <?php if ($canResend && !$isActive): ?>
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" style="display:inline;">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="resend_invite">
@@ -377,7 +922,7 @@ include __DIR__ . '/includes/header.php';
                     </form>
                   <?php endif; ?>
 
-                  <?php if ($isPm && (int)$m['user_id'] !== $userId): ?>
+                  <?php if ($isPm && (int)($m['user_id'] ?? 0) !== $userId): ?>
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Remove <?= e(addslashes($m['name'])) ?> from project?');" style="display:inline;">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="remove_member">

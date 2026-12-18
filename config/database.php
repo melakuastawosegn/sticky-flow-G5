@@ -194,7 +194,120 @@ function classifyColumnStage(string $title): string {
 }
 
 /**
- * Enforce FR-007 team-level project visibility and compute PM ownership flag.
+ * Compute full Role-Based Sub-Team Access context for a user on a project.
+ */
+function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
+    $projectId = (int)$project['id'];
+    $userId = (int)$user['id'];
+    $isPm = ((int)$project['manager_id'] === $userId);
+
+    $stmtTeams = $pdo->prepare("SELECT * FROM `sub_teams` WHERE `project_id` = ? ORDER BY `id` ASC");
+    $stmtTeams->execute([$projectId]);
+    $subTeams = $stmtTeams->fetchAll();
+    $subTeamsById = [];
+    $ledSubTeams = [];
+    $ledSubTeamIds = [];
+
+    foreach ($subTeams as $st) {
+        $stId = (int)$st['id'];
+        $st['id'] = $stId;
+        $st['leader_user_id'] = $st['leader_user_id'] !== null ? (int)$st['leader_user_id'] : null;
+        $subTeamsById[$stId] = $st;
+        if ($st['leader_user_id'] === $userId) {
+            $ledSubTeams[] = $st;
+            $ledSubTeamIds[] = $stId;
+        }
+    }
+
+    $stmtMem = $pdo->prepare("
+        SELECT `id`, `sub_team_id`, `role`, `access_role`, `status`
+        FROM `project_members`
+        WHERE `project_id` = ? AND (`user_id` = ? OR LOWER(`email`) = LOWER(?)) AND `status` = 'active'
+        LIMIT 1
+    ");
+    $stmtMem->execute([$projectId, $userId, $user['email']]);
+    $memberRow = $stmtMem->fetch() ?: null;
+
+    $assignedSubTeamId = ($memberRow && !empty($memberRow['sub_team_id'])) ? (int)$memberRow['sub_team_id'] : null;
+    if ($assignedSubTeamId !== null && !isset($subTeamsById[$assignedSubTeamId])) {
+        $assignedSubTeamId = null;
+    }
+
+    $isLeader = !$isPm && !empty($ledSubTeamIds);
+    $allowedSubTeamIds = array_values(array_unique(array_merge(
+        $ledSubTeamIds,
+        $assignedSubTeamId !== null ? [$assignedSubTeamId] : []
+    )));
+
+    if ($isPm) {
+        $tier = 'pm';
+        $badge = 'Project Manager';
+    } elseif ($isLeader) {
+        $tier = 'leader';
+        $badge = implode(' & ', array_map(fn($st) => $st['name'], $ledSubTeams)) . ' Leader';
+    } elseif ($assignedSubTeamId !== null && isset($subTeamsById[$assignedSubTeamId])) {
+        $tier = 'member';
+        $badge = $subTeamsById[$assignedSubTeamId]['name'] . ' Member';
+    } else {
+        $tier = 'member';
+        $badge = 'General Member';
+    }
+
+    return [
+        'tier' => $tier,
+        'badge' => $badge,
+        'is_pm' => $isPm,
+        'is_leader' => $isLeader,
+        'sub_teams' => $subTeams,
+        'sub_teams_by_id' => $subTeamsById,
+        'assigned_sub_team_id' => $assignedSubTeamId,
+        'led_sub_team_ids' => $ledSubTeamIds,
+        'led_sub_teams' => $ledSubTeams,
+        'allowed_sub_team_ids' => $allowedSubTeamIds,
+        'member_row' => $memberRow,
+    ];
+}
+
+/**
+ * Determine whether user may view/work on a given sub-team track (NULL = General/Shared).
+ */
+function canUserAccessSubTeam(array $roleCtx, ?int $subTeamId): bool {
+    if (!empty($roleCtx['is_pm'])) {
+        return true;
+    }
+    if ($subTeamId === null || $subTeamId === 0) {
+        return true;
+    }
+    return in_array($subTeamId, $roleCtx['allowed_sub_team_ids'], true);
+}
+
+/**
+ * Determine whether user may override 50% WIP locks inside a given sub-team track.
+ */
+function canUserOverrideSubTeamLock(array $roleCtx, ?int $subTeamId): bool {
+    if (!empty($roleCtx['is_pm'])) {
+        return true;
+    }
+    return $subTeamId !== null && $subTeamId > 0 && in_array($subTeamId, $roleCtx['led_sub_team_ids'], true);
+}
+
+/**
+ * Build SQL AND predicate filtering task cards to user's permitted sub-teams + General (NULL).
+ */
+function buildSubTeamSqlFilter(array $roleCtx, string $alias = 't'): array {
+    if (!empty($roleCtx['is_pm'])) {
+        return ['', []];
+    }
+    $ids = $roleCtx['allowed_sub_team_ids'] ?? [];
+    if (empty($ids)) {
+        return [" AND {$alias}.`sub_team_id` IS NULL", []];
+    }
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    return [" AND ({$alias}.`sub_team_id` IS NULL OR {$alias}.`sub_team_id` IN ({$placeholders}))", $ids];
+}
+
+/**
+ * Enforce FR-007 team-level project visibility and compute PM + Sub-Team RBAC context.
  */
 function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
     $stmt = $pdo->prepare("
@@ -206,7 +319,7 @@ function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
             OR p.is_sample = 1
             OR p.id IN (
                 SELECT pm.project_id FROM `project_members` pm
-                WHERE pm.email = ? AND pm.status = 'active'
+                WHERE LOWER(pm.email) = LOWER(?) AND pm.status = 'active'
             )
         )
         LIMIT 1
@@ -217,6 +330,7 @@ function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
         return null;
     }
     $project['is_pm'] = ((int)$project['manager_id'] === (int)$user['id']);
+    $project['role_ctx'] = getProjectRoleContext($pdo, $project, $user);
     return $project;
 }
 

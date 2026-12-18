@@ -61,6 +61,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
         try {
             $role = 'Team Contributor';
+            $invSubTeamId = null;
+            $invAccessRole = 'member';
             if ($invitationId > 0) {
                 $stmtGet = $pdo->prepare("SELECT * FROM `project_invitations` WHERE `id` = ? AND LOWER(`recipient_email`) = LOWER(?) LIMIT 1");
                 $stmtGet->execute([$invitationId, $userEmail]);
@@ -73,6 +75,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ->execute([$invitationId, $userEmail]);
                 $projectId = (int)$row['project_id'];
                 $role = $row['role'] ?: 'Frontend Engineer';
+                $invSubTeamId = !empty($row['sub_team_id']) ? (int)$row['sub_team_id'] : null;
+                $invAccessRole = (($row['invited_access_role'] ?? 'member') === 'leader' && $invSubTeamId !== null) ? 'leader' : 'member';
             } else {
                 $stmtProj = $pdo->prepare("SELECT `id` FROM `projects` WHERE `id` = ? LIMIT 1");
                 $stmtProj->execute([$projectId]);
@@ -87,13 +91,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $existingId = $stmtCheck->fetchColumn();
 
             if ($existingId) {
-                $pdo->prepare("UPDATE `project_members` SET `status` = 'active', `user_id` = ?, `role` = ? WHERE `id` = ?")
-                    ->execute([$userId, $role, $existingId]);
+                $pdo->prepare("UPDATE `project_members` SET `status` = 'active', `user_id` = ?, `role` = ?, `sub_team_id` = COALESCE(?, `sub_team_id`), `access_role` = ? WHERE `id` = ?")
+                    ->execute([$userId, $role, $invSubTeamId, $invAccessRole, $existingId]);
             } else {
                 $pdo->prepare("
-                    INSERT INTO `project_members` (`project_id`, `user_id`, `name`, `email`, `role`, `status`, `avatar_color`)
-                    VALUES (?, ?, ?, ?, ?, 'active', ?)
-                ")->execute([$projectId, $userId, $userName, $userEmail, $role, $user['avatar_color'] ?? '#235c47']);
+                    INSERT INTO `project_members` (`project_id`, `user_id`, `sub_team_id`, `name`, `email`, `role`, `access_role`, `status`, `avatar_color`)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                ")->execute([$projectId, $userId, $invSubTeamId, $userName, $userEmail, $role, $invAccessRole, $user['avatar_color'] ?? '#235c47']);
+            }
+
+            if ($invAccessRole === 'leader' && $invSubTeamId !== null) {
+                $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = ?, `leader_name` = ? WHERE `id` = ? AND `project_id` = ?")
+                    ->execute([$userId, $userName, $invSubTeamId, $projectId]);
             }
 
             $pdo->prepare("UPDATE `notifications` SET `is_read` = 1 WHERE `user_id` = ? AND `project_id` = ?")
@@ -132,9 +141,11 @@ $invitation = null;
 
 if ($invId > 0) {
     $stmt = $pdo->prepare("
-        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name, p.manager_id
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name, p.manager_id,
+               st.name AS sub_team_name, st.color AS sub_team_color
         FROM `project_invitations` pi
         JOIN `projects` p ON p.id = pi.project_id
+        LEFT JOIN `sub_teams` st ON st.id = pi.sub_team_id
         WHERE pi.id = ? AND (LOWER(pi.recipient_email) = LOWER(?) OR p.manager_id = ?)
         LIMIT 1
     ");
@@ -154,6 +165,8 @@ if ($invId > 0) {
             'project_description' => $proj['description'],
             'manager_name' => $proj['manager_name'],
             'role' => 'Team Contributor',
+            'sub_team_name' => null,
+            'invited_access_role' => 'member',
             'duration' => $proj['duration'] ?? '3 Months',
             'sprints' => $proj['sprints'] ?? '6 Bi-weekly Sprints',
             'start_date' => date('Y-m-d'),
@@ -163,10 +176,12 @@ if ($invId > 0) {
     }
 } else {
     $stmt = $pdo->prepare("
-        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name,
+               st.name AS sub_team_name, st.color AS sub_team_color
         FROM `project_invitations` pi
         JOIN `projects` p ON p.id = pi.project_id
-        WHERE pi.recipient_email = ? AND pi.status = 'pending'
+        LEFT JOIN `sub_teams` st ON st.id = pi.sub_team_id
+        WHERE LOWER(pi.recipient_email) = LOWER(?) AND pi.status = 'pending'
         ORDER BY pi.created_at DESC
         LIMIT 1
     ");
@@ -191,6 +206,12 @@ include __DIR__ . '/includes/header.php';
             <p>Invited by <?= e($invitation['manager_name']) ?> (Project Manager) &bull; Role: <?= e($invitation['role']) ?></p>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <?php if (!empty($invitation['sub_team_name'])): ?>
+              <span class="subteam-pill" style="--st-col:<?= e($invitation['sub_team_color'] ?: '#235c47') ?>;"><?= e($invitation['sub_team_name']) ?></span>
+            <?php endif; ?>
+            <?php if (($invitation['invited_access_role'] ?? 'member') === 'leader'): ?>
+              <span class="role-tier-pill tier-leader">&#9733; Sub-Team Leader</span>
+            <?php endif; ?>
             <span class="role-badge role-frontend"><?= e($invitation['role']) ?></span>
             <span class="status-badge status-pending">Invitation Awaiting Response</span>
           </div>
@@ -221,9 +242,13 @@ include __DIR__ . '/includes/header.php';
 
         <div class="invitation-info-card">
           <div>
-            <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role</div>
+            <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role &amp; Track</div>
             <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['role']) ?></div>
-            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">Core Team Contributor</p>
+            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">
+              <?= !empty($invitation['sub_team_name']) ? e($invitation['sub_team_name']) . ' Sub-Team' : 'General / Shared Board' ?>
+              &bull;
+              <?= ($invitation['invited_access_role'] ?? 'member') === 'leader' ? 'Delegated Track Leader' : 'Sub-Team Contributor' ?>
+            </p>
           </div>
           <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:3px; color:var(--muted);">
             <div>&check; Build interactive Kanban components</div>

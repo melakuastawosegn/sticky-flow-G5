@@ -30,30 +30,53 @@ CREATE TABLE IF NOT EXISTS `projects` (
   FOREIGN KEY (`manager_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- 3. Project Members Entity (FR-012, FR-013, FR-014)
+-- 3. Sub-Teams / Custom Track Structure Entity (PM-Created Sub-Teams & Track Leaders)
+CREATE TABLE IF NOT EXISTS `sub_teams` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `project_id` INT NOT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `description` VARCHAR(255) DEFAULT NULL,
+  `color` VARCHAR(20) DEFAULT '#235c47',
+  `leader_user_id` INT DEFAULT NULL,
+  `leader_name` VARCHAR(100) DEFAULT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY `uniq_project_subteam` (`project_id`, `name`),
+  INDEX (`project_id`),
+  INDEX (`leader_user_id`),
+  FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`leader_user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- 4. Project Members Entity (FR-012, FR-013, FR-014 + Role-Based Sub-Team Access)
 CREATE TABLE IF NOT EXISTS `project_members` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `project_id` INT NOT NULL,
   `user_id` INT DEFAULT NULL,
+  `sub_team_id` INT DEFAULT NULL,
   `name` VARCHAR(100) NOT NULL,
   `email` VARCHAR(150) NOT NULL,
   `role` VARCHAR(100) DEFAULT 'Frontend Engineer',
+  `access_role` ENUM('pm', 'leader', 'member') DEFAULT 'member',
   `status` ENUM('active', 'pending') DEFAULT 'pending',
   `avatar_color` VARCHAR(20) DEFAULT '#5795d6',
   `invited_at` DATE DEFAULT (CURRENT_DATE),
   FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL,
   INDEX (`project_id`),
+  INDEX (`sub_team_id`),
   INDEX (`email`)
 ) ENGINE=InnoDB;
 
--- 4. Project Invitations Entity (FR-015, FR-016)
+-- 5. Project Invitations Entity (FR-015, FR-016 + Sub-Team Invitation Routing)
 CREATE TABLE IF NOT EXISTS `project_invitations` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `project_id` INT NOT NULL,
+  `sub_team_id` INT DEFAULT NULL,
   `sender_id` INT NOT NULL,
   `sender_name` VARCHAR(100) NOT NULL,
   `recipient_email` VARCHAR(150) NOT NULL,
   `role` VARCHAR(100) NOT NULL,
+  `invited_access_role` ENUM('leader', 'member') DEFAULT 'member',
   `duration` VARCHAR(50) DEFAULT '3 Months',
   `sprints` VARCHAR(50) DEFAULT '6 Bi-weekly Sprints',
   `start_date` DATE DEFAULT NULL,
@@ -61,10 +84,11 @@ CREATE TABLE IF NOT EXISTS `project_invitations` (
   `note` TEXT,
   `status` ENUM('pending', 'accepted', 'rejected') DEFAULT 'pending',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+  FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
--- 5. Board Columns Entity (FR-008)
+-- 6. Board Columns Entity (FR-008)
 CREATE TABLE IF NOT EXISTS `board_columns` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `project_id` INT NOT NULL,
@@ -74,11 +98,12 @@ CREATE TABLE IF NOT EXISTS `board_columns` (
   FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- 6. Task Cards Entity (FR-009, FR-010, FR-011, WIP Locking & 50% Force-Return)
+-- 7. Task Cards Entity (FR-009, FR-010, FR-011, WIP Locking & Sub-Team Scoped Visibility)
 CREATE TABLE IF NOT EXISTS `task_cards` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `project_id` INT NOT NULL,
   `column_id` INT NOT NULL,
+  `sub_team_id` INT DEFAULT NULL,
   `title` VARCHAR(200) NOT NULL,
   `description` TEXT,
   `priority` ENUM('low', 'medium', 'high') DEFAULT 'medium',
@@ -96,8 +121,10 @@ CREATE TABLE IF NOT EXISTS `task_cards` (
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`column_id`) REFERENCES `board_columns`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL,
   FOREIGN KEY (`locked_by_user_id`) REFERENCES `users`(`id`) ON DELETE SET NULL,
   INDEX (`column_id`),
+  INDEX (`sub_team_id`),
   INDEX (`priority`),
   INDEX (`locked_by_user_id`),
   INDEX (`in_progress_started_at`)

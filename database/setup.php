@@ -32,9 +32,10 @@ if ($action === 'install') {
         $schemaSql = file_get_contents(__DIR__ . '/schema.sql');
         $pdo->exec($schemaSql);
 
-        // 2b. Idempotent column migration for existing DB upgrades (WIP Lock & 50% Rule)
+        // 2b. Idempotent column migration for existing DB upgrades (WIP Lock & Sub-Teams RBAC)
         $existingCols = $pdo->query("SHOW COLUMNS FROM `task_cards`")->fetchAll(PDO::FETCH_COLUMN);
         $migrations = [
+            'sub_team_id' => "ALTER TABLE `task_cards` ADD COLUMN `sub_team_id` INT DEFAULT NULL AFTER `column_id`, ADD INDEX (`sub_team_id`), ADD CONSTRAINT `fk_task_sub_team` FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL",
             'estimated_hours' => "ALTER TABLE `task_cards` ADD COLUMN `estimated_hours` DECIMAL(6,2) DEFAULT NULL AFTER `tags`",
             'locked_by_user_id' => "ALTER TABLE `task_cards` ADD COLUMN `locked_by_user_id` INT DEFAULT NULL AFTER `estimated_hours`, ADD INDEX (`locked_by_user_id`)",
             'locked_by_name' => "ALTER TABLE `task_cards` ADD COLUMN `locked_by_name` VARCHAR(100) DEFAULT NULL AFTER `locked_by_user_id`",
@@ -47,6 +48,26 @@ if ($action === 'install') {
                 $pdo->exec($alterSql);
             }
         }
+
+        // Idempotent column migrations on project_members & project_invitations for Sub-Teams
+        $pmCols = $pdo->query("SHOW COLUMNS FROM `project_members`")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('sub_team_id', $pmCols, true)) {
+            $pdo->exec("ALTER TABLE `project_members` ADD COLUMN `sub_team_id` INT DEFAULT NULL AFTER `user_id`, ADD INDEX (`sub_team_id`), ADD CONSTRAINT `fk_pm_sub_team` FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL");
+        }
+        if (!in_array('access_role', $pmCols, true)) {
+            $pdo->exec("ALTER TABLE `project_members` ADD COLUMN `access_role` ENUM('pm', 'leader', 'member') DEFAULT 'member' AFTER `role`");
+        }
+
+        $invCols = $pdo->query("SHOW COLUMNS FROM `project_invitations`")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('sub_team_id', $invCols, true)) {
+            $pdo->exec("ALTER TABLE `project_invitations` ADD COLUMN `sub_team_id` INT DEFAULT NULL AFTER `project_id`, ADD CONSTRAINT `fk_inv_sub_team` FOREIGN KEY (`sub_team_id`) REFERENCES `sub_teams`(`id`) ON DELETE SET NULL");
+        }
+        if (!in_array('invited_access_role', $invCols, true)) {
+            $pdo->exec("ALTER TABLE `project_invitations` ADD COLUMN `invited_access_role` ENUM('leader', 'member') DEFAULT 'member' AFTER `role`");
+        }
+
+        // Backfill access_role='pm' for project owners
+        $pdo->exec("UPDATE `project_members` pm JOIN `projects` p ON p.id = pm.project_id SET pm.access_role = 'pm' WHERE pm.user_id = p.manager_id AND pm.access_role != 'pm'");
 
         // Ensure pm_note column exists on projects (FR-012 / FR-020)
         $hasPmNote = $pdo->query("SHOW COLUMNS FROM `projects` LIKE 'pm_note'")->fetch();
@@ -195,6 +216,31 @@ if ($action === 'install') {
         $pdo->prepare("UPDATE `projects` SET `pm_note` = ? WHERE `title` = 'StickyFlow 2' AND `pm_note` IS NULL")
             ->execute(['Review sprint velocity vs target scope, unblock aged cards in Code Review, and keep WIP below the saturation limit.']);
 
+        // Idempotent Sub-Teams Seed for StickyFlow 2 if no sub_teams exist yet
+        $sf2Row = $pdo->query("SELECT `id` FROM `projects` WHERE `title` = 'StickyFlow 2' LIMIT 1")->fetch();
+        if ($sf2Row) {
+            $sf2ProjId = (int)$sf2Row['id'];
+            $subTeamCount = (int)$pdo->query("SELECT COUNT(*) FROM `sub_teams` WHERE `project_id` = {$sf2ProjId}")->fetchColumn();
+            if ($subTeamCount === 0) {
+                $sarahRow = $pdo->query("SELECT `id`, `name` FROM `users` WHERE `email` = 'sarah@stickyflow.dev' LIMIT 1")->fetch();
+                $sarahUid = $sarahRow ? (int)$sarahRow['id'] : null;
+                $sarahName = $sarahRow ? $sarahRow['name'] : null;
+
+                $stmtSubT = $pdo->prepare("INSERT INTO `sub_teams` (`project_id`, `name`, `description`, `color`, `leader_user_id`, `leader_name`) VALUES (?, ?, ?, ?, ?, ?)");
+                $stmtSubT->execute([$sf2ProjId, 'Frontend', 'UI architecture, sticky notes UX, and interactive charts.', '#5795d6', $sarahUid, $sarahName]);
+                $feTeamId = (int)$pdo->lastInsertId();
+                $stmtSubT->execute([$sf2ProjId, 'Backend', 'MySQL persistence, WIP locks, and server routing.', '#5ca980', null, null]);
+                $stmtSubT->execute([$sf2ProjId, 'Authentication', 'Login, registration, CSRF & password reset flows.', '#a575ca', null, null]);
+
+                if ($sarahUid) {
+                    $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'leader' WHERE `project_id` = ? AND `user_id` = ?")
+                        ->execute([$feTeamId, $sf2ProjId, $sarahUid]);
+                    $pdo->prepare("UPDATE `task_cards` SET `sub_team_id` = ? WHERE `project_id` = ? AND (`locked_by_user_id` = ? OR `title` LIKE '%Role%' OR `title` LIKE '%Chart%') AND `sub_team_id` IS NULL")
+                        ->execute([$feTeamId, $sf2ProjId, $sarahUid]);
+                }
+            }
+        }
+
         // Write config/config.local.php for seamless persistence
         $configFileContent = "<?php\n// Auto-generated by database/setup.php\nreturn [\n"
             . "    'DB_HOST' => " . var_export($host, true) . ",\n"
@@ -205,7 +251,7 @@ if ($action === 'install') {
             . "];\n";
         file_put_contents(__DIR__ . '/../config/config.local.php', $configFileContent);
 
-        $message = "Database 'stickyflow' and all 10 tables were successfully initialized with sample SRS data! Local config saved.";
+        $message = "Database 'stickyflow' and all 11 tables (with Role-Based Sub-Teams) were successfully initialized! Local config saved.";
     } catch (PDOException $e) {
         $error = "Installation Error: " . $e->getMessage();
     }
