@@ -1,21 +1,17 @@
 /**
  * StickyFlow Lean & Agile Flow Analytics Chart Controller (WP-05 / Member 5)
- * Branch: feat/m5-analytics | Spec: docs/work-packages/Member_5_Lean_Flow_Analytics_And_Reporting.pdf
- *
- * Pure Client-Side Offline Chart.js Rendering using inline PHP window.ANALYTICS_DATA (Zero REST API).
- * TODO (Member 5): Render Burndown, CFD, Aging & Workload Chart.js instances on canvas targets,
- * react cleanly to Light/Dark theme switches in updateTheme(), resolve blocker #SF-104, and export JSON.
+ * Pure Client-Side Chart.js Rendering using inline PHP-injected window.ANALYTICS_DATA (Zero REST API).
+ * Supports <200ms tab switching (NFR-002), live Light/Dark re-skinning (NFR-006),
+ * blocker resolution simulator, and JSON report download (FR-020).
  */
 
 const AnalyticsView = {
   tab: 'burndown',
+  blockerResolved: false,
   charts: { burndown: null, cfd: null, aging: null, workload: null },
 
   init() {
-    if (!window.ANALYTICS_DATA) {
-      console.info('TODO (Member 5 / feat/m5-analytics): Populate window.ANALYTICS_DATA from analytics.php.');
-      return;
-    }
+    if (!window.ANALYTICS_DATA) return;
     this.renderCurrentChart();
   },
 
@@ -34,22 +30,171 @@ const AnalyticsView = {
     this.renderCurrentChart();
   },
 
+  getChartTheme() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    return {
+      textColor: isDark ? '#9ca69f' : '#777b75',
+      gridColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+      tooltipBg: isDark ? '#222925' : '#1c1e1c',
+      tooltipText: isDark ? '#f2f4ef' : '#ffffff',
+      primaryLine: isDark ? '#74b99d' : '#235c47',
+      primaryFill: isDark ? 'rgba(116, 185, 157, 0.12)' : 'rgba(35, 92, 71, 0.08)',
+      idealLine: isDark ? '#6b7280' : '#9ca3af',
+    };
+  },
+
   renderCurrentChart() {
     if (typeof Chart === 'undefined' || !window.ANALYTICS_DATA) return;
-    // TODO (Member 5): Instantiate Chart.js v4 for this.tab (burndown | cfd | aging | workload)
+    const data = window.ANALYTICS_DATA;
+    const t = this.getChartTheme();
+
+    Object.keys(this.charts).forEach((k) => {
+      if (this.charts[k]) {
+        this.charts[k].destroy();
+        this.charts[k] = null;
+      }
+    });
+
+    if (this.tab === 'burndown') {
+      const canvas = document.getElementById('burndownChartCanvas');
+      if (!canvas) return;
+      this.charts.burndown = new Chart(canvas, {
+        type: 'line',
+        data: {
+          labels: data.burndown.labels,
+          datasets: [
+            { label: 'Ideal Pace', data: data.burndown.ideal, borderColor: t.idealLine, borderDash: [5, 5], borderWidth: 2, pointRadius: 0, fill: false, tension: 0 },
+            { label: 'Actual Remaining Sticky Notes', data: data.burndown.actual, borderColor: t.primaryLine, backgroundColor: t.primaryFill, borderWidth: 3, pointBackgroundColor: t.primaryLine, pointRadius: 4, fill: true, tension: 0.25 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { backgroundColor: t.tooltipBg, titleColor: t.tooltipText, bodyColor: t.tooltipText } },
+          scales: {
+            y: { beginAtZero: true, ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
+          }
+        }
+      });
+    } else if (this.tab === 'cfd') {
+      const canvas = document.getElementById('cfdChartCanvas');
+      if (!canvas) return;
+      this.charts.cfd = new Chart(canvas, {
+        type: 'line',
+        data: {
+          labels: data.cfd.labels,
+          datasets: [
+            { label: 'Done', data: data.cfd.done, backgroundColor: 'rgba(92, 169, 128, 0.82)', borderColor: '#5ca980', fill: true, pointRadius: 0 },
+            { label: 'Code Review', data: data.cfd.review, backgroundColor: 'rgba(165, 117, 202, 0.75)', borderColor: '#a575ca', fill: true, pointRadius: 0 },
+            { label: 'In Progress', data: data.cfd.progress, backgroundColor: 'rgba(87, 149, 214, 0.75)', borderColor: '#5795d6', fill: true, pointRadius: 0 },
+            { label: 'Backlog', data: data.cfd.backlog, backgroundColor: 'rgba(238, 175, 72, 0.65)', borderColor: '#eeaf48', fill: true, pointRadius: 0 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false } },
+          scales: {
+            y: { max: 36, ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
+          }
+        }
+      });
+    } else if (this.tab === 'aging') {
+      const canvas = document.getElementById('agingChartCanvas');
+      if (!canvas) return;
+      const counts = this.blockerResolved ? [5, 2, 1, 0] : data.aging.data;
+      this.charts.aging = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: data.aging.labels,
+          datasets: [{
+            label: 'Active WIP Notes',
+            data: counts,
+            backgroundColor: ['#5ca980', '#5795d6', '#eeaf48', this.blockerResolved ? '#5ca980' : '#d9534f'],
+            borderRadius: 8
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
+          }
+        }
+      });
+    } else if (this.tab === 'workload') {
+      const canvas = document.getElementById('workloadChartCanvas');
+      if (!canvas) return;
+      this.charts.workload = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: data.workload.labels,
+          datasets: [
+            { label: 'Active WIP Cards', data: data.workload.active, backgroundColor: '#5795d6', borderRadius: 6 },
+            { label: 'Completed Throughput', data: data.workload.completed, backgroundColor: t.primaryLine, borderRadius: 6 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'top', labels: { color: t.textColor, font: { family: 'DM Sans', weight: 'bold' } } } },
+          scales: {
+            y: { beginAtZero: true, ticks: { stepSize: 1, color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
+          }
+        }
+      });
+    }
+  },
+
+  resolveBlocker() {
+    this.blockerResolved = true;
+    const dot = document.getElementById('kpiBlockedDot');
+    const val = document.getElementById('kpiBlockedVal');
+    const badge = document.getElementById('kpiBlockedBadge');
+    const sub = document.getElementById('kpiBlockedSub');
+    const agingBadge = document.getElementById('agingStatusBadge');
+    const pill = document.getElementById('blockerCardPill');
+    const desc = document.getElementById('blockerCardDesc');
+    const foot = document.getElementById('blockerCardFoot');
+    const btn = document.getElementById('resolveBlockerBtn');
+
+    if (dot) dot.style.background = '#5ca980';
+    if (val) val.innerHTML = '0 <small style="font-size:16px;font-weight:700;">alerts</small>';
+    if (badge) { badge.style.color = '#235c47'; badge.innerHTML = '<span>&check; All Dependencies Clear</span>'; }
+    if (sub) sub.innerText = 'Zero stalled cards in sprint';
+    if (agingBadge) { agingBadge.style.color = '#5ca980'; agingBadge.innerText = 'All Tasks Fresh'; }
+    if (pill) { pill.style.background = '#5ca980'; pill.innerText = 'Resolved'; }
+    if (desc) desc.innerText = 'Blocker resolved by squad. Card unlocked and ready for merge.';
+    if (foot) { foot.style.color = '#5ca980'; foot.innerHTML = '&check; Unblocked #SF-108'; }
+    if (btn) btn.innerHTML = '&check; Blocker Resolved &amp; Tasks Unlocked';
+
+    window.StickyTheme?.showToast('✓ Card #SF-104 resolved! Dependent tasks unlocked across squad.');
+    this.renderCurrentChart();
   },
 
   exportReport() {
-    if (!window.ANALYTICS_DATA) {
-      window.StickyTheme?.showToast('TODO (Member 5): Wire analytics.php metrics before exporting.', true);
-      return;
-    }
-    const blob = new Blob([JSON.stringify(window.ANALYTICS_DATA, null, 2)], { type: 'application/json' });
+    const data = window.ANALYTICS_DATA;
+    if (!data) return;
+    const reportData = {
+      project: data.project_title,
+      exportedAt: new Date().toISOString(),
+      kpis: data.kpis,
+      distribution: data.distribution,
+      velocity: data.burndown.velocity
+    };
+    const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = 'stickyflow-flow-report.json';
     a.click();
-    URL.revokeObjectURL(a.href);
+    URL.revokeObjectURL(url);
+    window.StickyTheme?.showToast('✓ Flow Analytics report exported successfully!');
   }
 };
 
