@@ -13,7 +13,7 @@ $boardToolbarHtml = $boardToolbarHtml ?? '';
 $hideTopbar = $hideTopbar ?? false;
 $currentUser = getAuthUser();
 
-$notifData = ['unread_count' => 0, 'has_pending_invitation' => false, 'invitation' => null, 'notifications' => []];
+$notifData = ['unread_count' => 0, 'has_pending_invitation' => false, 'invitation' => null, 'invitations' => [], 'notifications' => []];
 if ($currentUser && !$hideTopbar) {
     try {
         $notifData = getUserNotificationsData(Database::getConnection(), $currentUser);
@@ -27,6 +27,7 @@ if ($currentUser && !$hideTopbar) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="<?= e(csrfToken()) ?>" />
   <title><?= e($pageTitle) ?></title>
   <link rel="icon" type="image/png" href="favicon.png" />
   <script>
@@ -87,27 +88,44 @@ if ($currentUser && !$hideTopbar) {
                 <button type="button" onclick="StickyTheme.closeNotifDropdown()">&times; Close</button>
               </div>
               <div id="notifDropdownBody">
-                <?php if ($notifData['has_pending_invitation'] && $notifData['invitation']): $inv = $notifData['invitation']; ?>
+                <?php
+                  $invList = $notifData['invitations'] ?? (!empty($notifData['invitation']) ? [$notifData['invitation']] : []);
+                  foreach ($invList as $inv):
+                    $invTs = !empty($inv['created_at']) ? date('M j, g:i a', strtotime($inv['created_at'])) : 'Just now';
+                ?>
                   <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;">
                     <div class="notif-card-top">
                       <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($inv['manager_name'], 0, 1))) ?></div>
                       <strong>Project Invitation</strong>
-                      <span style="margin-left:auto;font-size:10px;color:var(--muted);">Pending</span>
+                      <span style="margin-left:auto;font-size:10px;color:var(--muted);"><?= e($invTs) ?></span>
                     </div>
                     <p class="notif-card-desc">
-                      <b><?= e($inv['manager_name']) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b> as <b><?= e($inv['role']) ?></b>.
+                      <b><?= e($inv['manager_name']) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
+                      <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= e($inv['role']) ?></span>
                     </p>
                     <span class="notif-action-chip">Review Invitation &rarr;</span>
                   </a>
-                <?php endif; ?>
+                <?php endforeach; ?>
 
-                <?php foreach ($notifData['notifications'] as $n): ?>
+                <?php foreach ($notifData['notifications'] as $n):
+                  $notifTs = !empty($n['created_at']) ? date('M j, g:i a', strtotime($n['created_at'])) : 'Just now';
+                  $isInvNotif = stripos($n['title'] ?? '', 'Invitation') !== false;
+                ?>
                   <div class="notif-card-item">
                     <div class="notif-card-top">
+                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($n['sender_name'] ?: 'S', 0, 1))) ?></div>
                       <strong><?= e($n['title']) ?></strong>
+                      <span style="margin-left:auto;font-size:10px;color:var(--muted);"><?= e($notifTs) ?></span>
                     </div>
-                    <p class="notif-card-desc"><?= e($n['message']) ?></p>
-                    <?php if (!empty($n['project_id'])): ?>
+                    <p class="notif-card-desc">
+                      <?= e($n['message']) ?>
+                      <?php if (!empty($n['offered_role'])): ?>
+                        <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= e($n['offered_role']) ?></span>
+                      <?php endif; ?>
+                    </p>
+                    <?php if ($isInvNotif): ?>
+                      <a href="invitation_review.php" class="notif-action-chip">Review Invitation &rarr;</a>
+                    <?php elseif (!empty($n['project_id'])): ?>
                       <a href="board.php?project_id=<?= (int)$n['project_id'] ?>" class="notif-action-chip">Open Board &rarr;</a>
                     <?php endif; ?>
                   </div>
@@ -117,6 +135,7 @@ if ($currentUser && !$hideTopbar) {
                   <div class="notif-empty">
                     <p style="margin:0 0 10px;color:var(--muted);font-size:12px;">No unread notifications</p>
                     <form method="POST" action="invitation_review.php">
+                      <?= csrfField() ?>
                       <input type="hidden" name="action" value="trigger_demo">
                       <button type="submit" class="button primary" style="width:100%;font-size:12px;min-height:36px;">
                         Send Demo Invitation
@@ -126,6 +145,7 @@ if ($currentUser && !$hideTopbar) {
                 <?php else: ?>
                   <div style="padding:8px 12px;border-top:1px solid var(--line);text-align:right;">
                     <form method="POST" action="invitation_review.php" style="display:inline;">
+                      <?= csrfField() ?>
                       <input type="hidden" name="action" value="mark_notifications_read">
                       <button type="submit" class="button ghost" style="min-height:28px;font-size:11px;padding:0 10px;">Mark alerts read</button>
                     </form>

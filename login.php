@@ -20,9 +20,29 @@ if (getAuthUser()) {
 $pdo = Database::getConnection();
 $errorMsg = '';
 $recoveryNotice = '';
+$localResetLink = '';
 $submittedEmail = trim($_POST['email'] ?? '');
+$resetToken = trim($_GET['reset_token'] ?? ($_POST['reset_token'] ?? ''));
+$resetTokenRecord = null;
+
+if ($resetToken !== '') {
+    $stmtTok = $pdo->prepare("
+        SELECT pr.*, u.`name` AS `user_name`
+        FROM `password_resets` pr
+        JOIN `users` u ON u.`id` = pr.`user_id`
+        WHERE pr.`token_hash` = ? AND pr.`used_at` IS NULL AND pr.`expires_at` > NOW()
+        LIMIT 1
+    ");
+    $stmtTok->execute([hash('sha256', $resetToken)]);
+    $resetTokenRecord = $stmtTok->fetch() ?: null;
+    if (!$resetTokenRecord && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+        $errorMsg = 'This password reset link is invalid or has expired. Please request a new recovery link.';
+        $resetToken = '';
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrfOrFail('login.php', 'Back to Sign In');
     $action = $_POST['action'] ?? 'login';
 
     if ($action === 'forgot_password') {
@@ -31,11 +51,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             http_response_code(400);
             $errorMsg = 'Please enter a valid email address for password recovery.';
         } else {
+            $normalizedEmail = strtolower($recoveryEmail);
             $_SESSION['stickyflow_recovery_requested'] = [
-                'email' => strtolower($recoveryEmail),
+                'email' => $normalizedEmail,
                 'requested_at' => time(),
             ];
+
+            $stmtLookup = $pdo->prepare("SELECT `id`, `email` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
+            $stmtLookup->execute([$normalizedEmail]);
+            $targetUser = $stmtLookup->fetch();
+
+            if ($targetUser) {
+                $rawToken = bin2hex(random_bytes(24));
+                $tokenHash = hash('sha256', $rawToken);
+                $pdo->prepare("UPDATE `password_resets` SET `used_at` = NOW() WHERE `user_id` = ? AND `used_at` IS NULL")
+                    ->execute([(int)$targetUser['id']]);
+                $pdo->prepare("INSERT INTO `password_resets` (`user_id`, `email`, `token_hash`, `expires_at`) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))")
+                    ->execute([(int)$targetUser['id'], $targetUser['email'], $tokenHash]);
+                $localResetLink = 'login.php?reset_token=' . urlencode($rawToken);
+            }
+
             $recoveryNotice = "If an account exists for {$recoveryEmail}, password recovery instructions have been dispatched.";
+            setFlash($recoveryNotice, 'success');
+        }
+    } elseif ($action === 'reset_password') {
+        $newPassword = $_POST['new_password'] ?? '';
+        $confirmPassword = $_POST['confirm_password'] ?? '';
+        if (!$resetTokenRecord) {
+            http_response_code(400);
+            $errorMsg = 'This password reset token is invalid or expired. Please request a fresh recovery link.';
+            $resetToken = '';
+        } elseif (strlen($newPassword) < 8) {
+            http_response_code(400);
+            $errorMsg = 'New password must be at least 8 characters long (SRS NFR-009).';
+        } elseif ($newPassword !== $confirmPassword) {
+            http_response_code(400);
+            $errorMsg = 'Password confirmation does not match.';
+        } else {
+            $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
+            $pdo->prepare("UPDATE `users` SET `password_hash` = ? WHERE `id` = ?")
+                ->execute([$newHash, (int)$resetTokenRecord['user_id']]);
+            $pdo->prepare("UPDATE `password_resets` SET `used_at` = NOW() WHERE `id` = ?")
+                ->execute([(int)$resetTokenRecord['id']]);
+            $submittedEmail = $resetTokenRecord['email'];
+            $resetTokenRecord = null;
+            $resetToken = '';
+            $recoveryNotice = 'Your password has been updated cleanly. Sign in with your new password below.';
             setFlash($recoveryNotice, 'success');
         }
     } else {
@@ -47,18 +108,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             http_response_code(400);
             $errorMsg = 'Email and password are required.';
         } else {
-            $stmt = $pdo->prepare("SELECT `id`, `name`, `email`, `password_hash`, `avatar_color` FROM `users` WHERE `email` = ? LIMIT 1");
-            $stmt->execute([$email]);
+            $stmt = $pdo->prepare("SELECT `id`, `name`, `email`, `password_hash`, `avatar_color` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
+            $stmt->execute([strtolower($email)]);
             $user = $stmt->fetch();
 
             if (!$user || !password_verify($password, $user['password_hash'])) {
                 http_response_code(401);
                 $errorMsg = 'Invalid email address or password.';
             } else {
+                session_regenerate_id(true);
+                unset($_SESSION['stickyflow_csrf']);
+                csrfToken();
                 if ($keepSigned) {
+                    $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
                     setcookie(session_name(), session_id(), [
                         'expires' => time() + (86400 * 14),
                         'path' => '/',
+                        'secure' => $isHttps,
                         'httponly' => true,
                         'samesite' => 'Lax',
                     ]);
@@ -127,10 +193,50 @@ include __DIR__ . '/includes/header.php';
       <?php endif; ?>
 
       <?php if ($recoveryNotice): ?>
-        <div class="auth-alert info" id="forgotPwdStatusBox" role="status"><?= e($recoveryNotice) ?></div>
+        <div class="auth-alert info" id="forgotPwdStatusBox" role="status">
+          <div><?= e($recoveryNotice) ?></div>
+          <?php if ($localResetLink): ?>
+            <div style="margin-top:8px;padding-top:8px;border-top:1px dashed currentColor;font-size:12px;">
+              <strong>XAMPP Local Preview:</strong>
+              <a href="<?= e($localResetLink) ?>" id="resetPasswordNowLink" style="color:inherit;text-decoration:underline;font-weight:700;">Set New Password Now &rarr;</a>
+            </div>
+          <?php endif; ?>
+        </div>
       <?php endif; ?>
 
+      <?php if ($resetTokenRecord): ?>
+        <form method="POST" action="login.php" class="auth-form" id="resetPasswordForm">
+          <?= csrfField() ?>
+          <input type="hidden" name="action" value="reset_password">
+          <input type="hidden" name="reset_token" value="<?= e($resetToken) ?>">
+          <div class="auth-alert info" style="margin-bottom:4px;">
+            Resetting password for <strong><?= e($resetTokenRecord['email']) ?></strong>
+          </div>
+          <label>
+            <span>New password</span>
+            <div class="auth-input">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              <input type="password" name="new_password" id="resetNewPassword" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required>
+            </div>
+          </label>
+          <label>
+            <span>Confirm new password</span>
+            <div class="auth-input">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              <input type="password" name="confirm_password" id="resetConfirmPassword" minlength="8" placeholder="Re-enter new password" autocomplete="new-password" required>
+            </div>
+          </label>
+          <button type="submit" class="auth-submit" id="resetPwdSubmitBtn">
+            Save new password
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
+          </button>
+          <p class="auth-switch" style="margin-top:6px;">
+            <a href="login.php"><button type="button">&larr; Back to sign in</button></a>
+          </p>
+        </form>
+      <?php else: ?>
       <form method="POST" action="login.php" class="auth-form" id="authForm">
+        <?= csrfField() ?>
         <input type="hidden" name="action" value="login">
         <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
         <?php if ($redirectTarget): ?><input type="hidden" name="redirect" value="<?= e($redirectTarget) ?>"><?php endif; ?>
@@ -168,6 +274,7 @@ include __DIR__ . '/includes/header.php';
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
         </button>
       </form>
+      <?php endif; ?>
 
       <p class="auth-switch">
         New to StickyFlow?
@@ -195,6 +302,7 @@ include __DIR__ . '/includes/header.php';
       </button>
     </header>
     <form method="POST" action="login.php" id="forgotPasswordForm">
+      <?= csrfField() ?>
       <input type="hidden" name="action" value="forgot_password">
       <div class="modal-body" style="grid-template-columns:1fr;">
         <p style="font-size:13px; color:var(--muted); line-height:1.5;">

@@ -92,6 +92,7 @@ function resolveRoleBadgeClass(string $role): string {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $teamRedirect = "team.php?project_id={$projectId}";
+    verifyCsrfOrFail($teamRedirect, 'Back to Team');
 
     if (!$isPm) {
         denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can dispatch invitations or remove team members.', 403, $teamRedirect, 'Back to Team');
@@ -260,6 +261,7 @@ include __DIR__ . '/includes/header.php';
         </div>
 
         <form method="POST" action="team.php?project_id=<?= $projectId ?>" id="inviteDispatchForm" class="invite-form">
+          <?= csrfField() ?>
           <input type="hidden" name="action" id="inviteFormAction" value="invite_single">
           <input type="hidden" name="project_id" value="<?= $projectId ?>">
 
@@ -368,6 +370,7 @@ include __DIR__ . '/includes/header.php';
                 <div class="roster-actions">
                   <?php if ($isPm && !$isActive): ?>
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" style="display:inline;">
+                      <?= csrfField() ?>
                       <input type="hidden" name="action" value="resend_invite">
                       <input type="hidden" name="email" value="<?= e($m['email']) ?>">
                       <button type="submit" class="roster-btn" title="Resend invitation">Resend</button>
@@ -376,6 +379,7 @@ include __DIR__ . '/includes/header.php';
 
                   <?php if ($isPm && (int)$m['user_id'] !== $userId): ?>
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Remove <?= e(addslashes($m['name'])) ?> from project?');" style="display:inline;">
+                      <?= csrfField() ?>
                       <input type="hidden" name="action" value="remove_member">
                       <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
                       <button type="submit" class="roster-btn danger-text" title="Remove member">&times;</button>

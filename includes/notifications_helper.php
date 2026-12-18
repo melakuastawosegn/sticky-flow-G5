@@ -12,12 +12,12 @@ function getUserNotificationsData(PDO $pdo, array $user): array {
         SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name
         FROM `project_invitations` pi
         JOIN `projects` p ON p.id = pi.project_id
-        WHERE pi.recipient_email = ? AND pi.status = 'pending'
+        WHERE LOWER(pi.recipient_email) = LOWER(?) AND pi.status = 'pending'
         ORDER BY pi.created_at DESC
-        LIMIT 1
+        LIMIT 5
     ");
     $stmtInv->execute([$userEmail]);
-    $invitation = $stmtInv->fetch();
+    $invitations = $stmtInv->fetchAll();
 
     $stmtNotif = $pdo->prepare("
         SELECT * FROM `notifications`
@@ -28,12 +28,13 @@ function getUserNotificationsData(PDO $pdo, array $user): array {
     $stmtNotif->execute([$userId]);
     $notifications = $stmtNotif->fetchAll();
 
-    $unreadCount = ($invitation ? 1 : 0) + count($notifications);
+    $unreadCount = count($invitations) + count($notifications);
 
     return [
         'unread_count' => $unreadCount,
-        'has_pending_invitation' => (bool)$invitation,
-        'invitation' => $invitation ?: null,
+        'has_pending_invitation' => !empty($invitations),
+        'invitation' => $invitations[0] ?? null,
+        'invitations' => $invitations,
         'notifications' => $notifications,
     ];
 }

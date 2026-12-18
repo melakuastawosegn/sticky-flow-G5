@@ -18,6 +18,7 @@ $nameVal = trim($_POST['name'] ?? '');
 $emailVal = trim($_POST['email'] ?? '');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrfOrFail('register.php', 'Back to Create Account');
     $password = $_POST['password'] ?? '';
     $terms = !empty($_POST['terms']);
 
@@ -48,6 +49,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$nameVal, strtolower($emailVal), $hash, $avatarColor]);
             $newId = (int)$pdo->lastInsertId();
 
+            session_regenerate_id(true);
+            unset($_SESSION['stickyflow_csrf']);
+            csrfToken();
             $_SESSION['stickyflow_user'] = [
                 'id' => $newId,
                 'name' => $nameVal,
@@ -107,6 +111,7 @@ include __DIR__ . '/includes/header.php';
       <?php endif; ?>
 
       <form method="POST" action="register.php" class="auth-form" id="authForm">
+        <?= csrfField() ?>
         <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
 
         <label id="authNameGroup">

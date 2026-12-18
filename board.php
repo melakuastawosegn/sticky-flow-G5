@@ -152,6 +152,7 @@ if (!empty($forceReturnedTitles) && $_SERVER['REQUEST_METHOD'] === 'GET') {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $boardRedirect = "board.php?project_id={$projectId}";
+    verifyCsrfOrFail($boardRedirect, 'Back to Board');
 
     if ($action === 'add_column') {
         $title = trim($_POST['title'] ?? '');
@@ -538,20 +539,31 @@ include __DIR__ . '/includes/header.php';
       <p id="boardProjectDesc"><?= e($project['description'] ?: 'Keep the important work moving, one note at a time.') ?></p>
     </div>
 
-    <div class="board-summary">
-      <div>
-        <strong id="summaryTotalCount"><?= count($rawTasks) ?></strong>
-        <span>Total tasks</span>
+    <div class="board-heading-right">
+      <div class="board-summary">
+        <div>
+          <strong id="summaryTotalCount"><?= count($rawTasks) ?></strong>
+          <span>Total tasks</span>
+        </div>
+        <div>
+          <strong id="summaryCompletedCount"><?= (int)$completedTasksCount ?></strong>
+          <span>Completed</span>
+        </div>
+        <div>
+          <strong id="boardSummaryMemberCount"><?= (int)($project['member_count'] ?? 1) ?></strong>
+          <span>Team members</span>
+        </div>
       </div>
-      <div>
-        <strong id="summaryCompletedCount"><?= (int)$completedTasksCount ?></strong>
-        <span>Completed</span>
-      </div>
+      <a href="team.php?project_id=<?= $projectId ?>" class="button ghost board-invite-btn" id="boardInviteDevsBtn" title="Invite developers &amp; view team">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+        Invite Developers
+      </a>
     </div>
   </section>
 
   <!-- Hidden form submitted cleanly by HTML5 Drag-and-Drop -->
   <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="moveTaskForm" style="display:none;">
+    <?= csrfField() ?>
     <input type="hidden" name="action" value="move_task">
     <input type="hidden" name="project_id" value="<?= $projectId ?>">
     <input type="hidden" name="task_id" id="moveTaskId">
@@ -573,6 +585,7 @@ include __DIR__ . '/includes/header.php';
             </button>
             <?php if (count($columns) > 1): ?>
               <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete &ldquo;<?= e(addslashes($col['title'])) ?>&rdquo; and all of its tasks?');" style="display:inline;">
+                <?= csrfField() ?>
                 <input type="hidden" name="action" value="delete_column">
                 <input type="hidden" name="column_id" value="<?= $colId ?>">
                 <button type="submit" title="Delete column" aria-label="Delete <?= e($col['title']) ?>">
@@ -742,6 +755,7 @@ include __DIR__ . '/includes/header.php';
       </button>
     </header>
     <form method="POST" action="board.php?project_id=<?= $projectId ?>">
+      <?= csrfField() ?>
       <input type="hidden" name="action" value="add_column">
       <div class="modal-body" style="grid-template-columns:1fr;">
         <label class="field full">
@@ -773,6 +787,7 @@ include __DIR__ . '/includes/header.php';
       </button>
     </header>
     <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="taskSaveForm">
+      <?= csrfField() ?>
       <input type="hidden" name="action" value="save_task">
       <input type="hidden" name="task_id" id="taskFormId">
       <input type="hidden" name="column_id_fallback" id="taskFormColumnFallback">
@@ -861,6 +876,7 @@ include __DIR__ . '/includes/header.php';
     </form>
 
     <form method="POST" action="board.php?project_id=<?= $projectId ?>" id="taskDeleteForm" style="display:none;">
+      <?= csrfField() ?>
       <input type="hidden" name="action" value="delete_task">
       <input type="hidden" name="task_id" id="taskDeleteId">
     </form>

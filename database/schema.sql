@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS `projects` (
   `duration` VARCHAR(50) DEFAULT '3 Months',
   `sprints` VARCHAR(50) DEFAULT '6 Bi-weekly Sprints',
   `is_sample` TINYINT(1) DEFAULT 0,
+  `pm_note` TEXT DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (`manager_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
@@ -135,4 +136,18 @@ CREATE TABLE IF NOT EXISTS `activity_logs` (
   `details` TEXT,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 10. Password Resets Entity (FR-003)
+CREATE TABLE IF NOT EXISTS `password_resets` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `user_id` INT NOT NULL,
+  `email` VARCHAR(150) NOT NULL,
+  `token_hash` VARCHAR(64) NOT NULL,
+  `expires_at` DATETIME NOT NULL,
+  `used_at` DATETIME DEFAULT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (`token_hash`),
+  INDEX (`email`),
+  FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;

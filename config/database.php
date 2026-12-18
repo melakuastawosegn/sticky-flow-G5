@@ -5,6 +5,15 @@
  */
 
 if (session_status() === PHP_SESSION_NONE) {
+    $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'domain' => '',
+        'secure' => $isHttps,
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
     session_start();
 }
 
@@ -131,6 +140,40 @@ function denyAccess(string $title, string $message, int $statusCode = 403, strin
     echo '</div></main>';
     include __DIR__ . '/../includes/footer.php';
     exit;
+}
+
+/**
+ * Generate or return the per-session CSRF synchronization token (NFR-012).
+ */
+function csrfToken(): string {
+    if (empty($_SESSION['stickyflow_csrf']) || !is_string($_SESSION['stickyflow_csrf'])) {
+        $_SESSION['stickyflow_csrf'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['stickyflow_csrf'];
+}
+
+/**
+ * Render a hidden CSRF input field for HTML forms.
+ */
+function csrfField(): string {
+    return '<input type="hidden" name="csrf_token" value="' . e(csrfToken()) . '">';
+}
+
+/**
+ * Verify submitted CSRF token and halt with 403 Forbidden if invalid.
+ */
+function verifyCsrfOrFail(string $backHref = 'dashboard.php', string $backLabel = 'Return safely'): void {
+    $submitted = (string)($_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    $expected = csrfToken();
+    if ($submitted === '' || !hash_equals($expected, $submitted)) {
+        denyAccess(
+            '403 Forbidden • Invalid Security Token',
+            'Your session security token is missing or expired. Please reload the page and try again.',
+            403,
+            $backHref,
+            $backLabel
+        );
+    }
 }
 
 /**

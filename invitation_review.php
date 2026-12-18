@@ -14,14 +14,23 @@ $userEmail = $user['email'];
 $userName = $user['name'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrfOrFail('invitation_review.php', 'Back to Invitations');
     $action = $_POST['action'] ?? '';
     $referer = $_SERVER['HTTP_REFERER'] ?? 'dashboard.php';
 
     if ($action === 'trigger_demo') {
-        $stmt = $pdo->query("SELECT `id` FROM `projects` ORDER BY `is_sample` ASC, `id` DESC LIMIT 1");
+        $stmt = $pdo->prepare("
+            SELECT `id` FROM `projects`
+            WHERE `manager_id` = ? OR `is_sample` = 1 OR `id` IN (
+                SELECT `project_id` FROM `project_members` WHERE LOWER(`email`) = LOWER(?) AND `status` = 'active'
+            )
+            ORDER BY `is_sample` ASC, `id` DESC
+            LIMIT 1
+        ");
+        $stmt->execute([$userId, $userEmail]);
         $projId = (int)$stmt->fetchColumn();
         if ($projId) {
-            $stmtUp = $pdo->prepare("UPDATE `project_invitations` SET `status` = 'pending', `created_at` = NOW() WHERE `project_id` = ? AND `recipient_email` = ?");
+            $stmtUp = $pdo->prepare("UPDATE `project_invitations` SET `status` = 'pending', `created_at` = NOW() WHERE `project_id` = ? AND LOWER(`recipient_email`) = LOWER(?)");
             $stmtUp->execute([$projId, $userEmail]);
             if ($stmtUp->rowCount() === 0) {
                 $pdo->prepare("
@@ -51,18 +60,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $pdo->beginTransaction();
         try {
-            $role = 'Frontend Engineer';
+            $role = 'Team Contributor';
             if ($invitationId > 0) {
-                $pdo->prepare("UPDATE `project_invitations` SET `status` = 'accepted' WHERE `id` = ?")->execute([$invitationId]);
-                $stmtGet = $pdo->prepare("SELECT * FROM `project_invitations` WHERE `id` = ?");
-                $stmtGet->execute([$invitationId]);
-                if ($row = $stmtGet->fetch()) {
-                    $projectId = (int)$row['project_id'];
-                    $role = $row['role'];
+                $stmtGet = $pdo->prepare("SELECT * FROM `project_invitations` WHERE `id` = ? AND LOWER(`recipient_email`) = LOWER(?) LIMIT 1");
+                $stmtGet->execute([$invitationId, $userEmail]);
+                $row = $stmtGet->fetch();
+                if (!$row) {
+                    $pdo->rollBack();
+                    denyAccess('403 Forbidden • Invitation Access Denied', 'This invitation does not belong to your account or no longer exists.', 403, 'dashboard.php', 'Back to Projects');
+                }
+                $pdo->prepare("UPDATE `project_invitations` SET `status` = 'accepted' WHERE `id` = ? AND LOWER(`recipient_email`) = LOWER(?)")
+                    ->execute([$invitationId, $userEmail]);
+                $projectId = (int)$row['project_id'];
+                $role = $row['role'] ?: 'Frontend Engineer';
+            } else {
+                $stmtProj = $pdo->prepare("SELECT `id` FROM `projects` WHERE `id` = ? LIMIT 1");
+                $stmtProj->execute([$projectId]);
+                if (!$stmtProj->fetchColumn()) {
+                    $pdo->rollBack();
+                    denyAccess('404 Not Found • Project Unavailable', 'The invited project workspace could not be found.', 404, 'dashboard.php', 'Back to Projects');
                 }
             }
 
-            $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND `email` = ?");
+            $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?)");
             $stmtCheck->execute([$projectId, $userEmail]);
             $existingId = $stmtCheck->fetchColumn();
 
@@ -83,7 +103,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setFlash('Welcome aboard! Joined the project team', 'success');
             redirect("board.php?project_id={$projectId}");
         } catch (Throwable $ex) {
-            $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             setFlash('Could not accept invitation: ' . $ex->getMessage(), 'error');
             redirect('dashboard.php');
         }
@@ -92,7 +114,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'reject') {
         $invitationId = (int)($_POST['invitation_id'] ?? 0);
         if ($invitationId > 0) {
-            $pdo->prepare("UPDATE `project_invitations` SET `status` = 'rejected' WHERE `id` = ?")->execute([$invitationId]);
+            $stmtRej = $pdo->prepare("UPDATE `project_invitations` SET `status` = 'rejected' WHERE `id` = ? AND LOWER(`recipient_email`) = LOWER(?)");
+            $stmtRej->execute([$invitationId, $userEmail]);
+            if ($stmtRej->rowCount() === 0) {
+                denyAccess('403 Forbidden • Invitation Access Denied', 'You do not have permission to decline another user\'s invitation.', 403, 'dashboard.php', 'Back to Projects');
+            }
         }
         $pdo->prepare("UPDATE `notifications` SET `is_read` = 1 WHERE `user_id` = ?")->execute([$userId]);
         setFlash('Invitation declined', 'success');
@@ -106,14 +132,17 @@ $invitation = null;
 
 if ($invId > 0) {
     $stmt = $pdo->prepare("
-        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name, p.manager_id
         FROM `project_invitations` pi
         JOIN `projects` p ON p.id = pi.project_id
-        WHERE pi.id = ?
+        WHERE pi.id = ? AND (LOWER(pi.recipient_email) = LOWER(?) OR p.manager_id = ?)
         LIMIT 1
     ");
-    $stmt->execute([$invId]);
+    $stmt->execute([$invId, $userEmail, $userId]);
     $invitation = $stmt->fetch();
+    if (!$invitation) {
+        denyAccess('403 Forbidden • Invitation Access Denied', 'This invitation belongs to another user or could not be found.', 403, 'dashboard.php', 'Back to Projects');
+    }
 } elseif ($joinProjId > 0) {
     $stmtP = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ? LIMIT 1");
     $stmtP->execute([$joinProjId]);
@@ -161,7 +190,10 @@ include __DIR__ . '/includes/header.php';
             <h2><?= e($invitation['project_title']) ?></h2>
             <p>Invited by <?= e($invitation['manager_name']) ?> (Project Manager) &bull; Role: <?= e($invitation['role']) ?></p>
           </div>
-          <span class="status-badge status-pending">Pending Offer</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <span class="role-badge role-frontend"><?= e($invitation['role']) ?></span>
+            <span class="status-badge status-pending">Invitation Awaiting Response</span>
+          </div>
         </div>
 
         <div class="invitation-desc-box">
@@ -213,16 +245,18 @@ include __DIR__ . '/includes/header.php';
         <span style="font-size:12px; color:var(--muted);">Responding updates your workspace and unlocks the Kanban board.</span>
         <div style="display:flex; align-items:center; gap:10px;">
           <form method="POST" action="invitation_review.php" style="display:inline;">
+            <?= csrfField() ?>
             <input type="hidden" name="action" value="reject">
             <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
             <button type="submit" class="button danger">&times; Reject Invitation</button>
           </form>
 
           <form method="POST" action="invitation_review.php" style="display:inline;">
+            <?= csrfField() ?>
             <input type="hidden" name="action" value="accept">
             <input type="hidden" name="invitation_id" value="<?= (int)$invitation['id'] ?>">
             <input type="hidden" name="project_id" value="<?= (int)$invitation['project_id'] ?>">
-            <button type="submit" class="button primary">&check; Accept &amp; Join Team</button>
+            <button type="submit" class="button primary">&check; Accept Invitation &amp; Join Team</button>
           </form>
         </div>
       </footer>
@@ -233,6 +267,7 @@ include __DIR__ . '/includes/header.php';
         <div style="display:flex;gap:10px;justify-content:center;margin-top:16px;">
           <a href="dashboard.php" class="button ghost">&larr; Back to Projects</a>
           <form method="POST" action="invitation_review.php">
+            <?= csrfField() ?>
             <input type="hidden" name="action" value="trigger_demo">
             <button type="submit" class="button primary">Send Demo Invitation</button>
           </form>

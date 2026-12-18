@@ -13,6 +13,7 @@ $userId = (int)$user['id'];
 $userEmail = $user['email'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verifyCsrfOrFail('dashboard.php', 'Back to Projects');
     $action = $_POST['action'] ?? '';
 
     if ($action === 'create_project') {
@@ -145,7 +146,11 @@ include __DIR__ . '/includes/header.php';
           <span class="mini-note mini-note-green"></span>
         </div>
         <div class="project-card-content">
-          <span class="project-card-kicker">Get started</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="project-card-kicker">Get started</span>
+            <span class="project-team-chip" title="Team members"><?= (int)($welcomeBoard['member_count'] ?? 1) ?> <?= (int)($welcomeBoard['member_count'] ?? 1) === 1 ? 'member' : 'members' ?></span>
+            <span class="project-task-count"><?= (int)($welcomeBoard['task_count'] ?? 0) ?> <?= (int)($welcomeBoard['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
+          </div>
           <h3><?= e($welcomeBoard['title']) ?></h3>
           <p><?= e($welcomeBoard['description'] ?: 'Open a pre-populated board and see how StickyFlow works.') ?></p>
           <span class="project-card-link">
@@ -161,7 +166,10 @@ include __DIR__ . '/includes/header.php';
         <a href="board.php?project_id=<?= (int)$p['id'] ?>" class="project-card saved-project-card">
           <div class="saved-project-top">
             <span class="project-accent project-accent-<?= $idx % 4 ?>"></span>
-            <span class="project-task-count"><?= (int)($p['task_count'] ?? 0) ?> <?= (int)($p['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
+            <div class="saved-project-badges">
+              <span class="project-team-chip" title="Team members"><?= (int)($p['member_count'] ?? 1) ?> <?= (int)($p['member_count'] ?? 1) === 1 ? 'member' : 'members' ?></span>
+              <span class="project-task-count"><?= (int)($p['task_count'] ?? 0) ?> <?= (int)($p['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
+            </div>
           </div>
           <h3><?= e($p['title']) ?></h3>
           <p><?= e($p['description'] ?: 'No description provided.') ?></p>
@@ -189,13 +197,17 @@ include __DIR__ . '/includes/header.php';
           </span>
         </a>
 
-        <?php if ($isPmOwner): ?>
-          <form method="POST" action="dashboard.php" class="project-card-delete-form" onsubmit="return confirm('Delete this project board and all tasks?');">
-            <input type="hidden" name="action" value="delete_project">
-            <input type="hidden" name="project_id" value="<?= (int)$p['id'] ?>">
-            <button type="submit" class="project-card-delete-btn" title="Delete project">Delete</button>
-          </form>
-        <?php endif; ?>
+        <div class="saved-project-card-actions">
+          <a href="team.php?project_id=<?= (int)$p['id'] ?>" class="project-card-team-btn" title="Manage team &amp; invitations">Team</a>
+          <?php if ($isPmOwner): ?>
+            <form method="POST" action="dashboard.php" class="project-card-delete-form" onsubmit="return confirm('Delete this project board and all tasks?');">
+              <?= csrfField() ?>
+              <input type="hidden" name="action" value="delete_project">
+              <input type="hidden" name="project_id" value="<?= (int)$p['id'] ?>">
+              <button type="submit" class="project-card-delete-btn" title="Delete project">Delete</button>
+            </form>
+          <?php endif; ?>
+        </div>
       </div>
     <?php endforeach; ?>
 
@@ -224,6 +236,7 @@ include __DIR__ . '/includes/header.php';
       </button>
     </header>
     <form method="POST" action="dashboard.php">
+      <?= csrfField() ?>
       <input type="hidden" name="action" value="create_project">
       <div class="modal-body">
         <label class="field full">

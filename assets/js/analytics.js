@@ -1,17 +1,22 @@
 /**
  * StickyFlow Lean & Agile Flow Analytics Chart Controller (WP-05 / Member 5)
  * Pure Client-Side Chart.js Rendering using inline PHP-injected window.ANALYTICS_DATA (Zero REST API).
- * Supports <200ms tab switching (NFR-002), live Light/Dark re-skinning (NFR-006),
- * blocker resolution simulator, and JSON report download (FR-020).
+ * Supports <200ms tab & timeframe switching (NFR-002), live Light/Dark re-skinning (NFR-006),
+ * real MySQL data visualization, PM Note editing, and JSON report download (FR-020).
  */
 
 const AnalyticsView = {
   tab: 'burndown',
-  blockerResolved: false,
+  timeframe: 14,
   charts: { burndown: null, cfd: null, aging: null, workload: null },
 
   init() {
     if (!window.ANALYTICS_DATA) return;
+    this.timeframe = Number(window.ANALYTICS_DATA.timeframe || 14);
+    if (window.ANALYTICS_DATA.initial_tab) {
+      this.switchTab(window.ANALYTICS_DATA.initial_tab);
+      return;
+    }
     this.renderCurrentChart();
   },
 
@@ -24,6 +29,63 @@ const AnalyticsView = {
       pane.style.display = pane.id === `tabPane-${tabName}` ? 'block' : 'none';
     });
     this.renderCurrentChart();
+  },
+
+  switchTimeframe(days) {
+    const data = window.ANALYTICS_DATA;
+    const key = String(days);
+    if (!data || !data.timeframes || !data.timeframes[key]) return;
+
+    const tfPayload = data.timeframes[key];
+    this.timeframe = Number(days);
+    data.timeframe = Number(days);
+    data.burndown = tfPayload.burndown;
+    data.cfd = tfPayload.cfd;
+
+    document.querySelectorAll('.time-btn[data-timeframe]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.timeframe) === Number(days));
+    });
+
+    const sub = document.getElementById('burndownSubtitle');
+    if (sub) {
+      sub.innerText = `Ideal task burn line vs actual remaining sticky notes across ${days} sprint days`;
+    }
+    const paceBadge = document.getElementById('burndownPaceBadge');
+    if (paceBadge && tfPayload.burndown.pace_label) {
+      paceBadge.innerText = tfPayload.burndown.pace_label;
+    }
+    const projRelease = document.getElementById('burndownProjectedRelease');
+    if (projRelease) {
+      projRelease.innerText = tfPayload.burndown.projected_release;
+    }
+    const velEl = document.getElementById('burndownVelocity');
+    if (velEl) {
+      velEl.innerText = tfPayload.burndown.velocity;
+    }
+    const boardSel = document.getElementById('analyticsBoardSelect');
+    if (boardSel) {
+      boardSel.dataset.timeframe = String(days);
+    }
+
+    if (window.history && window.history.replaceState) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('timeframe', String(days));
+      window.history.replaceState({}, '', url.toString());
+    }
+
+    this.renderCurrentChart();
+  },
+
+  togglePmNoteEdit() {
+    const display = document.getElementById('pmNoteDisplay');
+    const form = document.getElementById('pmNoteEditForm');
+    if (!display || !form) return;
+    const editing = form.style.display === 'block';
+    form.style.display = editing ? 'none' : 'block';
+    display.style.display = editing ? 'block' : 'none';
+    if (!editing) {
+      document.getElementById('pmNoteInput')?.focus();
+    }
   },
 
   updateTheme() {
@@ -72,7 +134,7 @@ const AnalyticsView = {
           maintainAspectRatio: false,
           plugins: { legend: { display: false }, tooltip: { backgroundColor: t.tooltipBg, titleColor: t.tooltipText, bodyColor: t.tooltipText } },
           scales: {
-            y: { beginAtZero: true, ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            y: { beginAtZero: true, ticks: { precision: 0, color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
             x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
           }
         }
@@ -80,6 +142,7 @@ const AnalyticsView = {
     } else if (this.tab === 'cfd') {
       const canvas = document.getElementById('cfdChartCanvas');
       if (!canvas) return;
+      const maxScope = Math.max(1, ...(data.cfd.backlog || [0]));
       this.charts.cfd = new Chart(canvas, {
         type: 'line',
         data: {
@@ -96,7 +159,7 @@ const AnalyticsView = {
           maintainAspectRatio: false,
           plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false } },
           scales: {
-            y: { max: 36, ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
+            y: { beginAtZero: true, suggestedMax: maxScope + 1, ticks: { stepSize: 1, color: t.textColor, font: { family: 'DM Sans' } }, grid: { color: t.gridColor } },
             x: { ticks: { color: t.textColor, font: { family: 'DM Sans' } }, grid: { display: false } }
           }
         }
@@ -104,15 +167,14 @@ const AnalyticsView = {
     } else if (this.tab === 'aging') {
       const canvas = document.getElementById('agingChartCanvas');
       if (!canvas) return;
-      const counts = this.blockerResolved ? [5, 2, 1, 0] : data.aging.data;
       this.charts.aging = new Chart(canvas, {
         type: 'bar',
         data: {
           labels: data.aging.labels,
           datasets: [{
             label: 'Active WIP Notes',
-            data: counts,
-            backgroundColor: ['#5ca980', '#5795d6', '#eeaf48', this.blockerResolved ? '#5ca980' : '#d9534f'],
+            data: data.aging.data,
+            backgroundColor: ['#5ca980', '#5795d6', '#eeaf48', '#d9534f'],
             borderRadius: 8
           }]
         },
@@ -151,50 +213,29 @@ const AnalyticsView = {
     }
   },
 
-  resolveBlocker() {
-    this.blockerResolved = true;
-    const dot = document.getElementById('kpiBlockedDot');
-    const val = document.getElementById('kpiBlockedVal');
-    const badge = document.getElementById('kpiBlockedBadge');
-    const sub = document.getElementById('kpiBlockedSub');
-    const agingBadge = document.getElementById('agingStatusBadge');
-    const pill = document.getElementById('blockerCardPill');
-    const desc = document.getElementById('blockerCardDesc');
-    const foot = document.getElementById('blockerCardFoot');
-    const btn = document.getElementById('resolveBlockerBtn');
-
-    if (dot) dot.style.background = '#5ca980';
-    if (val) val.innerHTML = '0 <small style="font-size:16px;font-weight:700;">alerts</small>';
-    if (badge) { badge.style.color = '#235c47'; badge.innerHTML = '<span>&check; All Dependencies Clear</span>'; }
-    if (sub) sub.innerText = 'Zero stalled cards in sprint';
-    if (agingBadge) { agingBadge.style.color = '#5ca980'; agingBadge.innerText = 'All Tasks Fresh'; }
-    if (pill) { pill.style.background = '#5ca980'; pill.innerText = 'Resolved'; }
-    if (desc) desc.innerText = 'Blocker resolved by squad. Card unlocked and ready for merge.';
-    if (foot) { foot.style.color = '#5ca980'; foot.innerHTML = '&check; Unblocked #SF-108'; }
-    if (btn) btn.innerHTML = '&check; Blocker Resolved &amp; Tasks Unlocked';
-
-    window.StickyTheme?.showToast('✓ Card #SF-104 resolved! Dependent tasks unlocked across squad.');
-    this.renderCurrentChart();
-  },
-
   exportReport() {
     const data = window.ANALYTICS_DATA;
     if (!data) return;
     const reportData = {
       project: data.project_title,
+      manager: data.manager_name,
+      timeframeDays: this.timeframe,
       exportedAt: new Date().toISOString(),
       kpis: data.kpis,
       distribution: data.distribution,
-      velocity: data.burndown.velocity
+      burndown: data.burndown,
+      aging: data.aging,
+      workload: data.workload,
+      pmNote: data.pm_note || ''
     };
     const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'stickyflow-flow-report.json';
+    a.download = `stickyflow-flow-report-${data.project_id || 'board'}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    window.StickyTheme?.showToast('✓ Flow Analytics report exported successfully!');
+    window.StickyTheme?.showToast('Flow Analytics report exported successfully!');
   }
 };
 
