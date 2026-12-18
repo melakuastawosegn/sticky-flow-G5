@@ -1,8 +1,9 @@
 <?php
 /**
- * StickyFlow Entry Router (WP-01 / Member 1)
- * Branch: feat/m1-auth | Spec: docs/work-packages/Member_1_Authentication_And_Workspace_Shell.pdf
+ * StickyFlow Entry Point (WP-01 / Member 1)
+ * Routes visitors cleanly to invitation_review.php, dashboard.php, or login.php.
  */
+
 require_once __DIR__ . '/config/database.php';
 
 $joinId = isset($_GET['join']) ? (int)$_GET['join'] : 0;
