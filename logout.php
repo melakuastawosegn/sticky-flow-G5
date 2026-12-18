@@ -1,8 +1,9 @@
 <?php
 /**
- * StickyFlow Sign Out Handler (WP-01 / Member 1)
- * Branch: feat/m1-auth | Spec: docs/work-packages/Member_1_Authentication_And_Workspace_Shell.pdf
+ * StickyFlow User Logout (WP-01 / Member 1)
+ * Implements FR-003 (Session Destruction & Redirect to Sign In).
  */
+
 require_once __DIR__ . '/config/database.php';
 
 $_SESSION = [];
@@ -12,8 +13,6 @@ if (ini_get('session.use_cookies')) {
 }
 session_destroy();
 
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-setFlash('Signed out safely. See you next sprint!', 'success');
+session_start();
+setFlash('You have signed out cleanly.', 'success');
 redirect('login.php');

@@ -1,32 +1,64 @@
 <?php
 /**
- * StickyFlow Workspace Registration (WP-01 / Member 1)
- * Branch: feat/m1-auth | Spec: docs/work-packages/Member_1_Authentication_And_Workspace_Shell.pdf
- *
- * TODO (Member 1):
- *   Validate non-empty `name`, valid unique lowercase `email`, `password` >= 8 chars,
- *   and checked `terms`. Hash password via password_hash($password, PASSWORD_BCRYPT) (NFR-009),
- *   insert into `users`, set $_SESSION['stickyflow_user'], and PRG redirect to dashboard.php
- *   (or invitation_review.php?join=...). Return HTTP 400 on invalid input or duplicate email.
+ * StickyFlow User Registration Page (WP-01 / Member 1)
+ * Implements FR-001 (Name, Unique Email, Password >= 8 chars, Terms Accepted) & NFR-009.
  */
+
 require_once __DIR__ . '/config/database.php';
 
+$joinId = isset($_GET['join']) ? (int)$_GET['join'] : (int)($_POST['join'] ?? 0);
+
 if (getAuthUser()) {
-    redirect('dashboard.php');
+    redirect($joinId > 0 ? "invitation_review.php?join={$joinId}" : 'dashboard.php');
 }
 
-$joinId = (int)($_REQUEST['join'] ?? 0);
+$pdo = Database::getConnection();
 $errorMsg = '';
-$typedName = '';
-$typedEmail = '';
+$nameVal = trim($_POST['name'] ?? '');
+$emailVal = trim($_POST['email'] ?? '');
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $typedName = trim($_POST['name'] ?? '');
-    $typedEmail = strtolower(trim($_POST['email'] ?? ''));
+    $password = $_POST['password'] ?? '';
+    $terms = !empty($_POST['terms']);
 
-    // TODO (Member 1 / feat/m1-auth): Implement BCrypt registration INSERT into `users`
-    http_response_code(501);
-    $errorMsg = 'TODO (Member 1 / feat/m1-auth): Implement registration INSERT with PASSWORD_BCRYPT (FR-001).';
+    if (empty($nameVal) || empty($emailVal) || empty($password)) {
+        http_response_code(400);
+        $errorMsg = 'All fields (Full Name, Email, Password) are required.';
+    } elseif (!filter_var($emailVal, FILTER_VALIDATE_EMAIL)) {
+        http_response_code(400);
+        $errorMsg = 'Please enter a valid email address.';
+    } elseif (strlen($password) < 8) {
+        http_response_code(400);
+        $errorMsg = 'Password must be at least 8 characters long (SRS NFR-009).';
+    } elseif (!$terms) {
+        http_response_code(400);
+        $errorMsg = 'You must agree to the Terms of Service & Privacy Policy.';
+    } else {
+        $stmtCheck = $pdo->prepare("SELECT `id` FROM `users` WHERE `email` = ?");
+        $stmtCheck->execute([strtolower($emailVal)]);
+        if ($stmtCheck->fetch()) {
+            http_response_code(400);
+            $errorMsg = 'An account with this email address already exists.';
+        } else {
+            $hash = password_hash($password, PASSWORD_BCRYPT);
+            $colors = ['#235c47', '#5795d6', '#a575ca', '#eeaf48', '#5ca980'];
+            $avatarColor = $colors[array_rand($colors)];
+
+            $stmt = $pdo->prepare("INSERT INTO `users` (`name`, `email`, `password_hash`, `avatar_color`) VALUES (?, ?, ?, ?)");
+            $stmt->execute([$nameVal, strtolower($emailVal), $hash, $avatarColor]);
+            $newId = (int)$pdo->lastInsertId();
+
+            $_SESSION['stickyflow_user'] = [
+                'id' => $newId,
+                'name' => $nameVal,
+                'email' => strtolower($emailVal),
+                'avatar_color' => $avatarColor,
+            ];
+
+            setFlash('Account created successfully! Welcome to StickyFlow.', 'success');
+            redirect($joinId > 0 ? "invitation_review.php?join={$joinId}" : 'dashboard.php');
+        }
+    }
 }
 
 $pageTitle = 'StickyFlow • Create Workspace';
@@ -34,7 +66,7 @@ $hideTopbar = true;
 include __DIR__ . '/includes/header.php';
 ?>
 
-<main class="auth-page" id="view-register">
+<main class="auth-page" id="view-auth">
   <?php include __DIR__ . '/includes/auth_showcase.php'; ?>
 
   <div class="auth-panel">
@@ -45,47 +77,53 @@ include __DIR__ . '/includes/header.php';
           <span style="width:20px; height:3px;"></span>
           <span style="width:20px; height:3px;"></span>
         </div>
-        <div>
-          <h3>Create your workspace</h3>
-          <p>XAMPP Pure PHP Starter &bull; WP-01 (Member 1)</p>
-        </div>
+        <h2 id="authFormHeading">Create your workspace</h2>
+        <p id="authFormSub">Set up an account to manage your projects</p>
       </div>
 
-      <?php if ($errorMsg !== ''): ?>
-        <div class="auth-alert error" role="alert"><?= e($errorMsg) ?></div>
+      <div class="tabs-group" style="margin-bottom: 20px; width: 100%; justify-content: center;">
+        <a href="login.php<?= $joinId ? '?join=' . $joinId : '' ?>" class="tab-btn" id="authTabLogin" style="text-decoration:none;text-align:center;">Sign In</a>
+        <a href="register.php<?= $joinId ? '?join=' . $joinId : '' ?>" class="tab-btn active" id="authTabRegister" style="text-decoration:none;text-align:center;">Create Workspace</a>
+      </div>
+
+      <?php if ($errorMsg): ?>
+        <div style="background:rgba(217,83,79,0.12);border:1px solid rgba(217,83,79,0.35);color:#d9534f;padding:10px 12px;border-radius:10px;font-size:12px;font-weight:700;margin-bottom:14px;">
+          <?= e($errorMsg) ?>
+        </div>
       <?php endif; ?>
 
-      <form method="POST" action="register.php" style="display:flex; flex-direction:column; gap:14px;">
-        <?php if ($joinId > 0): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
+      <form method="POST" action="register.php" id="authForm">
+        <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
 
-        <label class="field">
-          <span>Full name</span>
-          <input type="text" name="name" id="signupName" required placeholder="Alex Morgan" value="<?= e($typedName) ?>">
-        </label>
+        <div class="form-group" id="authNameGroup" style="margin-bottom: 14px;">
+          <label for="authName" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Full Name *</label>
+          <input type="text" name="name" id="authName" value="<?= e($nameVal) ?>" placeholder="e.g. Alex Morgan" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
+        </div>
 
-        <label class="field">
-          <span>Work email</span>
-          <input type="email" name="email" id="signupEmail" required placeholder="you@stickyflow.dev" value="<?= e($typedEmail) ?>">
-        </label>
+        <div class="form-group" style="margin-bottom: 14px;">
+          <label for="authEmail" style="display:block; font-size:12px; font-weight:700; margin-bottom:4px;">Email Address *</label>
+          <input type="email" name="email" id="authEmail" value="<?= e($emailVal) ?>" placeholder="alex@stickyflow.dev" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
+        </div>
 
-        <label class="field">
-          <span>Password (min. 8 characters)</span>
-          <div class="password-wrap">
-            <input type="password" name="password" id="signupPassword" required minlength="8" placeholder="At least 8 characters">
-            <button type="button" class="password-toggle" id="signupToggle" onclick="const inp=document.getElementById('signupPassword'); const isPass=inp.type==='password'; inp.type=isPass?'text':'password'; this.innerText=isPass?'Hide':'Show';">Show</button>
+        <div class="form-group" style="margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+            <label for="authPassword" style="font-size:12px; font-weight:700;">Password *</label>
+            <button type="button" onclick="var i=document.getElementById('authPassword'); i.type=i.type==='password'?'text':'password'; this.innerText=i.type==='text'?'Hide':'Show';" style="background:transparent; border:0; color:var(--muted); font-size:11px; cursor:pointer;" id="togglePwdBtn">Show</button>
           </div>
-        </label>
+          <input type="password" name="password" id="authPassword" minlength="8" placeholder="Minimum 8 characters" required style="width:100%; padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:13px; background:var(--surface); color:var(--text);">
+        </div>
 
-        <label class="checkbox-row">
-          <input type="checkbox" name="terms" value="1" required>
-          <span>I agree to the StickyFlow workspace Terms &amp; Collaboration Policy</span>
-        </label>
+        <div id="authTermsGroup" style="margin-bottom: 18px; font-size: 12px; color: var(--muted);">
+          <label style="display: flex; align-items: center; gap: 6px; cursor: pointer;">
+            <input type="checkbox" name="terms" id="authTerms" value="1" required>
+            <span>I agree to the Terms of Service &amp; Privacy Policy</span>
+          </label>
+        </div>
 
-        <button type="submit" class="button primary" style="height:44px; justify-content:center; font-size:14px;">Create Workspace Account &rarr;</button>
+        <button type="submit" class="button primary" id="authSubmitBtn" style="width:100%; justify-content:center; height:44px;">
+          Create my account
+        </button>
       </form>
-
-      <div class="auth-divider"><span>Already have an account?</span></div>
-      <a href="login.php<?= $joinId > 0 ? '?join=' . $joinId : '' ?>" class="button ghost" style="width:100%; height:42px; justify-content:center; text-decoration:none;">Sign in instead</a>
     </div>
   </div>
 </main>
