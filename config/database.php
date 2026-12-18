@@ -1,6 +1,8 @@
 <?php
-// StickyFlow Database Connection & Common Utilities
-// Aligned with SRS v1.2 (Section 3.5 & Security NFR-009, NFR-010, NFR-012)
+/**
+ * StickyFlow Database Connection & Shared PHP Core Utilities (XAMPP Pure Multi-Page Stack)
+ * Aligned with SRS v1.2 (FR-007 Isolation, Security NFR-009, NFR-010, NFR-012)
+ */
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -12,7 +14,9 @@ class Database {
     public static function getConnection(): PDO {
         if (self::$instance === null) {
             $localConfig = file_exists(__DIR__ . '/config.local.php') ? (include __DIR__ . '/config.local.php') : [];
-            if (!is_array($localConfig)) $localConfig = [];
+            if (!is_array($localConfig)) {
+                $localConfig = [];
+            }
 
             $host = getenv('DB_HOST') ?: ($localConfig['DB_HOST'] ?? 'localhost');
             $port = getenv('DB_PORT') ?: ($localConfig['DB_PORT'] ?? '3306');
@@ -30,13 +34,14 @@ class Database {
             try {
                 self::$instance = new PDO($dsn, $user, $pass, $options);
             } catch (PDOException $e) {
-                // Return a clean JSON error if called from an API endpoint
                 http_response_code(500);
-                echo json_encode([
-                    'success' => false,
-                    'error' => 'Database connection failed: ' . $e->getMessage(),
-                    'help' => 'Please verify your MySQL server is running and check config/database.php or visit database/setup.php to configure.'
-                ]);
+                $safeMsg = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+                echo "<!DOCTYPE html><html lang='en'><body style='font-family:Segoe UI,sans-serif;padding:40px;background:#f5f5f0;color:#1c1e1c;'>"
+                    . "<div style='max-width:560px;margin:0 auto;background:#fff;padding:28px;border-radius:16px;border:1px solid #dedfd8;'>"
+                    . "<h2 style='margin-top:0;color:#235c47;'>StickyFlow Database Setup Required</h2>"
+                    . "<p style='color:#777b75;font-size:14px;'>Could not connect to MySQL database <code>stickyflow</code>: {$safeMsg}</p>"
+                    . "<p><a href='database/setup.php' style='display:inline-block;padding:10px 18px;background:#235c47;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;'>Open 1-Click Database Setup &rarr;</a></p>"
+                    . "</div></body></html>";
                 exit;
             }
         }
@@ -44,39 +49,93 @@ class Database {
     }
 }
 
-// Helper: Standard JSON Response
-function jsonResponse(mixed $data, int $statusCode = 200): void {
-    http_response_code($statusCode);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+/**
+ * XSS-safe HTML entity escaping (NFR-012).
+ */
+function e(mixed $value): string {
+    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+}
+
+/**
+ * Safe relative HTTP redirect helper.
+ */
+function redirect(string $url): void {
+    header("Location: {$url}");
     exit;
 }
 
-// Helper: Get parsed JSON request body
-function getRequestBody(): array {
-    $raw = file_get_contents('php://input');
-    if (empty($raw)) {
-        return $_POST;
-    }
-    $decoded = json_decode($raw, true);
-    return is_array($decoded) ? $decoded : $_POST;
+/**
+ * Store a one-time flash notification message rendered by includes/footer.php.
+ */
+function setFlash(string $message, string $type = 'success'): void {
+    $_SESSION['stickyflow_flash'] = [
+        'message' => $message,
+        'type' => $type,
+    ];
 }
 
-// Helper: Authenticated User Info
+/**
+ * Consume and return the pending flash message, if any.
+ */
+function getFlash(): ?array {
+    if (empty($_SESSION['stickyflow_flash'])) {
+        return null;
+    }
+    $flash = $_SESSION['stickyflow_flash'];
+    unset($_SESSION['stickyflow_flash']);
+    return $flash;
+}
+
+/**
+ * Return authenticated session user array or null when signed out.
+ */
 function getAuthUser(): ?array {
     return $_SESSION['stickyflow_user'] ?? null;
 }
 
-// Helper: Enforce Authentication on Protected Endpoints
+/**
+ * Protect PHP pages by redirecting unauthenticated visitors to login.php.
+ */
 function requireAuth(): array {
     $user = getAuthUser();
     if (!$user) {
-        jsonResponse(['success' => false, 'error' => 'Unauthorized. Please sign in.'], 401);
+        setFlash('Please sign in to access your StickyFlow workspace.', 'error');
+        $target = $_SERVER['REQUEST_URI'] ?? '';
+        $suffix = $target ? '?redirect=' . urlencode(basename($target)) : '';
+        redirect('login.php' . $suffix);
     }
     return $user;
 }
 
-// Helper: Normalize workflow column title to canonical stage bucket
+/**
+ * Build an absolute/shareable application URL relative to the current XAMPP directory.
+ */
+function appUrl(string $relativePath): string {
+    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+    return "{$protocol}://{$host}{$dir}/" . ltrim($relativePath, '/');
+}
+
+/**
+ * Render an HTTP 403/404 access-denied notice and halt execution cleanly.
+ */
+function denyAccess(string $title, string $message, int $statusCode = 403, string $backHref = 'dashboard.php', string $backLabel = 'Back to Projects'): void {
+    http_response_code($statusCode);
+    setFlash($message, 'error');
+    include __DIR__ . '/../includes/header.php';
+    echo '<main class="main-wrap" style="padding-top:40px;"><div class="panel-card" style="max-width:560px;margin:0 auto;text-align:center;padding:36px;">';
+    echo '<h2 style="margin-top:0;color:#d9534f;">' . e($title) . '</h2>';
+    echo '<p style="color:var(--muted);line-height:1.6;">' . e($message) . '</p>';
+    echo '<div style="margin-top:20px;"><a href="' . e($backHref) . '" class="button primary">&larr; ' . e($backLabel) . '</a></div>';
+    echo '</div></main>';
+    include __DIR__ . '/../includes/footer.php';
+    exit;
+}
+
+/**
+ * Normalize workflow column title to canonical stage bucket.
+ */
 function classifyColumnStage(string $title): string {
     $lower = strtolower(trim($title));
     if (str_contains($lower, 'done') || str_contains($lower, 'complete') || str_contains($lower, 'shipped')) {
@@ -91,10 +150,13 @@ function classifyColumnStage(string $title): string {
     return 'todo';
 }
 
-// Helper: Verify project access (FR-007 & NFR-010) and resolve PM ownership
+/**
+ * Enforce FR-007 team-level project visibility and compute PM ownership flag.
+ */
 function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
     $stmt = $pdo->prepare("
-        SELECT p.*
+        SELECT p.*,
+               (SELECT COUNT(*) FROM `project_members` pm_cnt WHERE pm_cnt.project_id = p.id) AS member_count
         FROM `projects` p
         WHERE p.id = ? AND (
             p.manager_id = ?
@@ -115,7 +177,9 @@ function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
     return $project;
 }
 
-// Helper: Append deterministic audit entry to activity_logs
+/**
+ * Record an event in activity_logs for flow analytics & audit history.
+ */
 function logActivity(PDO $pdo, int $projectId, string $userName, string $action, string $details): void {
     $stmt = $pdo->prepare("
         INSERT INTO `activity_logs` (`project_id`, `user_name`, `action`, `details`)
