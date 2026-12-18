@@ -82,7 +82,7 @@ $stmt = $pdo->prepare("
         SELECT project_id FROM `project_members` WHERE email = ? AND status = 'active'
     )
     GROUP BY p.id
-    ORDER BY p.is_sample DESC, p.created_at DESC
+    ORDER BY p.is_sample DESC, p.created_at ASC, p.id ASC
 ");
 $stmt->execute([$userId, $userEmail]);
 $projects = $stmt->fetchAll();
@@ -156,16 +156,6 @@ include __DIR__ . '/includes/header.php';
       </a>
     <?php endif; ?>
 
-    <button type="button" class="project-card create-project-card" id="open-project-modal" onclick="document.getElementById('newProjectModal').style.display='grid'; document.getElementById('newProjTitle').focus();">
-      <span class="create-project-icon">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      </span>
-      <div>
-        <h3>Create new project</h3>
-        <p>Set up a fresh board for your next initiative.</p>
-      </div>
-    </button>
-
     <?php foreach ($savedProjects as $idx => $p): $isPmOwner = (int)$p['manager_id'] === $userId; ?>
       <div class="saved-project-card-wrap">
         <a href="board.php?project_id=<?= (int)$p['id'] ?>" class="project-card saved-project-card">
@@ -208,6 +198,16 @@ include __DIR__ . '/includes/header.php';
         <?php endif; ?>
       </div>
     <?php endforeach; ?>
+
+    <button type="button" class="project-card create-project-card" id="open-project-modal" onclick="document.getElementById('newProjectModal').style.display='grid'; document.getElementById('newProjTitle').focus();">
+      <span class="create-project-icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </span>
+      <div>
+        <h3>Create new project</h3>
+        <p>Set up a fresh board for your next initiative.</p>
+      </div>
+    </button>
   </section>
 </main>
 
