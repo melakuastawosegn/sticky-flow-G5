@@ -17,7 +17,7 @@ if (getAuthUser()) {
     redirect($redirectTarget && !str_contains($redirectTarget, '://') && !str_starts_with($redirectTarget, '//') ? $redirectTarget : 'dashboard.php');
 }
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $errorMsg = '';
 $recoveryNotice = '';
 $localResetLink = '';
@@ -283,7 +283,7 @@ include __DIR__ . '/includes/header.php';
 
       <p class="auth-disclaimer">
         Demo login: <b>alex@stickyflow.dev</b> &bull; Password: <b>StickyFlow2026!</b> &bull;
-        <a href="database/setup.php" target="_blank" style="color:var(--primary);font-weight:700;">DB Setup</a>
+        <a href="database/setup.php" target="_blank" class="text-primary" style="font-weight:700;">DB Setup</a>
       </p>
     </div>
   </section>
@@ -305,7 +305,7 @@ include __DIR__ . '/includes/header.php';
       <?= csrfField() ?>
       <input type="hidden" name="action" value="forgot_password">
       <div class="modal-body" style="grid-template-columns:1fr;">
-        <p style="font-size:13px; color:var(--muted); line-height:1.5;">
+        <p class="text-muted" style="font-size:13px; line-height:1.5;">
           Enter your workspace email address and we will dispatch password recovery instructions.
         </p>
         <label class="field full">
@@ -327,7 +327,9 @@ include __DIR__ . '/includes/header.php';
 <script>
   function togglePwd(id, btn) {
     var input = document.getElementById(id);
-    if (!input) return;
+    if (!input) {
+      return;
+    }
     var showing = input.type === 'text';
     input.type = showing ? 'password' : 'text';
     btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
@@ -338,12 +340,18 @@ include __DIR__ . '/includes/header.php';
       eyeOff.style.display = showing ? 'none' : 'block';
     }
   }
+
   function openForgotModal() {
     var modal = document.getElementById('forgotPasswordModal');
-    var emailVal = document.getElementById('authEmail')?.value.trim() || '';
+    var emailInput = document.getElementById('authEmail');
+    var emailVal = emailInput ? emailInput.value.trim() : '';
     var targetInput = document.getElementById('forgotPwdEmail');
-    if (targetInput && emailVal) targetInput.value = emailVal;
-    if (modal) modal.style.display = 'grid';
+    if (targetInput && emailVal) {
+      targetInput.value = emailVal;
+    }
+    if (modal) {
+      modal.style.display = 'grid';
+    }
   }
 </script>
 

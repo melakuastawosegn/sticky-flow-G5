@@ -1,19 +1,14 @@
 <?php
-/**
- * StickyFlow Lean & Agile Flow Analytics Engine (WP-05 / Member 5)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full analytics-* design tokens in style.css.
- * Implements FR-017 (Live KPIs), FR-018 (<200ms Tabs & Timeframes), FR-019 (Burndown & CFD),
- * FR-020 (Live Aging, Roster Workload, Distribution, Editable PM Notes & JSON Export), FR-021 (Error Guard).
- */
+// StickyFlow Lean & Agile Flow Analytics Engine (Scoped by Sub-Team RBAC)
 
 require_once __DIR__ . '/config/database.php';
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $user = requireAuth();
 $userId = (int)$user['id'];
 $userEmail = $user['email'];
 
-// Fetch accessible projects for #analyticsBoardSelect (FR-007 Isolation)
+// Fetch accessible projects for #analyticsBoardSelect
 $stmtProjs = $pdo->prepare("
     SELECT `id`, `title`, `manager_name`, `is_sample`
     FROM `projects`
@@ -32,11 +27,10 @@ if (!in_array($timeframe, [7, 14, 30], true)) {
 }
 $initialTab = in_array($_GET['tab'] ?? '', ['burndown', 'cfd', 'aging', 'workload'], true) ? $_GET['tab'] : 'burndown';
 
-if (!$projectId && !empty($accessibleProjects)) {
+if ($projectId <= 0 && !empty($accessibleProjects)) {
     $projectId = (int)$accessibleProjects[0]['id'];
 }
-
-if (!$projectId) {
+if ($projectId <= 0) {
     setFlash('Create a project first to view Flow Analytics.', 'error');
     redirect('dashboard.php');
 }
@@ -45,6 +39,7 @@ $project = checkProjectAccess($pdo, $projectId, $user);
 if (!$project) {
     denyAccess('403 Forbidden • Analytics Access Denied', 'You do not have permission to view analytics for this private board.', 403);
 }
+
 $roleCtx = $project['role_ctx'];
 $isPm = (bool)$roleCtx['is_pm'];
 $subTeams = $roleCtx['sub_teams'];
@@ -58,6 +53,7 @@ if ($subTeamFilter !== 'all' && $subTeamFilter !== 'general') {
     }
 }
 
+// Handle POST updates for Sprint PM Note and Blocker Timer Reset
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfOrFail("analytics.php?project_id={$projectId}", 'Back to Analytics');
     $action = $_POST['action'] ?? '';
@@ -84,6 +80,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtCard = $pdo->prepare("SELECT t.*, c.title AS column_title FROM `task_cards` t JOIN `board_columns` c ON c.id = t.column_id WHERE t.id = ? AND t.project_id = ?");
             $stmtCard->execute([$taskId, $projectId]);
             $targetCard = $stmtCard->fetch();
+
             if ($targetCard) {
                 $cardSubId = !empty($targetCard['sub_team_id']) ? (int)$targetCard['sub_team_id'] : null;
                 if (!canUserAccessSubTeam($roleCtx, $cardSubId)) {
@@ -108,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// 1. Live MySQL queries scoped by User Sub-Team Access (+ optional sub_team filter)
+// 1. Query cards and team members scoped to user access and selected sub-team
 [$scopeSql, $scopeParams] = buildSubTeamSqlFilter($roleCtx, 't');
 $cardSql = "
     SELECT t.*, c.title AS column_title, st.name AS sub_team_name,
@@ -127,7 +124,6 @@ if ($subTeamFilter === 'general') {
     $cardParams[] = (int)$subTeamFilter;
 }
 $cardSql .= " ORDER BY t.created_at ASC, t.id ASC";
-
 $stmtCards = $pdo->prepare($cardSql);
 $stmtCards->execute($cardParams);
 $cards = $stmtCards->fetchAll();
@@ -152,182 +148,40 @@ $stmtMembers = $pdo->prepare($memSql);
 $stmtMembers->execute($memParams);
 $members = $stmtMembers->fetchAll();
 
-$stmtLogs = $pdo->prepare("
-    SELECT `user_name`, `action`, `details`, `created_at`
-    FROM `activity_logs`
-    WHERE `project_id` = ?
-    ORDER BY `created_at` ASC, `id` ASC
-");
+$stmtLogs = $pdo->prepare("SELECT `user_name`, `action`, `details`, `created_at` FROM `activity_logs` WHERE `project_id` = ? ORDER BY `created_at` ASC, `id` ASC");
 $stmtLogs->execute([$projectId]);
 $activityLogs = $stmtLogs->fetchAll();
 
-// 2. Real stage buckets, cycle time, aging buckets & escalated cards
-$stageCards = [
-    'todo' => [],
-    'in_progress' => [],
-    'review' => [],
-    'done' => [],
-];
-$agingCounts = [0, 0, 0, 0];
-$escalatedCards = [];
-$cycleDaysList = [];
-$shippedThisWeek = 0;
-$nowTs = time();
-
-foreach ($cards as $idx => $card) {
-    $stage = classifyColumnStage($card['column_title'] ?? '');
-    $card['stage'] = $stage;
-    $cards[$idx]['stage'] = $stage;
-    $stageCards[$stage][] = $card;
-
-    if ($stage === 'in_progress' || $stage === 'review') {
-        $idleDays = max(0.0, ((float)($card['idle_seconds'] ?? 0)) / 86400.0);
-        $estHours = ($card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) ? (float)$card['estimated_hours'] : null;
-        $wipSec = ($card['wip_elapsed_seconds'] !== null) ? max(0.0, (float)$card['wip_elapsed_seconds']) : 0.0;
-        $halfCapSec = $estHours !== null ? ($estHours * 1800.0) : null;
-        $isWipWarning = ($stage === 'in_progress' && $halfCapSec !== null && $wipSec >= ($halfCapSec * 0.75));
-
-        if ($idleDays >= 7.0) {
-            $agingCounts[3]++;
-            $card['escalation_reason'] = 'Idle ' . round($idleDays, 1) . ' days in ' . $card['column_title'];
-            $card['escalation_severity'] = 2;
-            $escalatedCards[] = $card;
-        } elseif ($isWipWarning) {
-            $agingCounts[2]++;
-            $elapsedHrs = round($wipSec / 3600.0, 1);
-            $capHrs = round($estHours * 0.5, 1);
-            $card['escalation_reason'] = "At {$elapsedHrs}h / {$capHrs}h 50% WIP lock threshold in {$card['column_title']}";
-            $card['escalation_severity'] = 1;
-            $escalatedCards[] = $card;
-        } elseif ($idleDays >= 5.0) {
-            $agingCounts[2]++;
-        } elseif ($idleDays >= 3.0) {
-            $agingCounts[1]++;
-        } else {
-            $agingCounts[0]++;
-        }
-    } elseif ($stage === 'done') {
-        $startTs = strtotime($card['in_progress_started_at'] ?: $card['created_at']);
-        $endTs = strtotime($card['updated_at'] ?: $card['created_at']);
-        $rawDays = ($endTs > $startTs) ? (($endTs - $startTs) / 86400.0) : 0.0;
-        if ($rawDays < 0.05 && $card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) {
-            $cycleDaysList[] = min(5.0, max(0.1, round(((float)$card['estimated_hours']) / 8.0, 1)));
-        } else {
-            $cycleDaysList[] = max(0.1, round($rawDays, 1));
-        }
-        if ($endTs >= ($nowTs - 7 * 86400)) {
-            $shippedThisWeek++;
-        }
+// 2. Calculate stage distribution percentages summing cleanly to 100%
+function computeDistPercentages(array $counts, int $total): array {
+    $pcts = ['backlog' => 0, 'progress' => 0, 'review' => 0, 'done' => 0];
+    if ($total <= 0) {
+        return $pcts;
     }
-}
-
-usort($escalatedCards, fn($a, $b) => ($b['escalation_severity'] ?? 0) <=> ($a['escalation_severity'] ?? 0));
-
-$totalCards = count($cards);
-$backlogCount = count($stageCards['todo']);
-$inProgressCount = count($stageCards['in_progress']);
-$reviewCount = count($stageCards['review']);
-$doneCount = count($stageCards['done']);
-$activeWip = $inProgressCount + $reviewCount;
-
-$targetCards = $totalCards;
-$completionPct = $totalCards > 0 ? (int)round(($doneCount / $totalCards) * 100) : 0;
-$avgCycleTime = !empty($cycleDaysList) ? round(array_sum($cycleDaysList) / count($cycleDaysList), 1) : 0.0;
-
-$activeMemberCount = count(array_filter($members, fn($m) => $m['status'] === 'active'));
-$wipLimit = max(4, max(1, $activeMemberCount) * 2);
-$blockedAlerts = count($escalatedCards);
-$flaggedCard = $escalatedCards[0] ?? null;
-
-// Exact stage percentages summing to 100% when tasks exist (0% when empty)
-$distCounts = [
-    'backlog' => $backlogCount,
-    'progress' => $inProgressCount,
-    'review' => $reviewCount,
-    'done' => $doneCount,
-];
-$distPcts = ['backlog' => 0, 'progress' => 0, 'review' => 0, 'done' => 0];
-if ($totalCards > 0) {
     $remainders = [];
     $floorSum = 0;
-    foreach ($distCounts as $k => $cnt) {
-        $exact = ($cnt / $totalCards) * 100.0;
+    foreach ($counts as $k => $cnt) {
+        $exact = ($cnt / $total) * 100.0;
         $fl = (int)floor($exact);
-        $distPcts[$k] = $fl;
+        $pcts[$k] = $fl;
         $floorSum += $fl;
         $remainders[$k] = $exact - $fl;
     }
     arsort($remainders);
     $diff = 100 - $floorSum;
     foreach ($remainders as $k => $_rem) {
-        if ($diff <= 0) break;
-        if ($distCounts[$k] > 0) {
-            $distPcts[$k]++;
+        if ($diff <= 0) {
+            break;
+        }
+        if ($counts[$k] > 0) {
+            $pcts[$k]++;
             $diff--;
         }
     }
+    return $pcts;
 }
 
-// 3. Real Developer Workload & Roster Throughput
-$memberStats = [];
-foreach ($members as $m) {
-    $key = strtolower(trim($m['name']));
-    $memberStats[$key] = [
-        'name' => $m['name'],
-        'role' => $m['role'] ?: 'Contributor',
-        'status' => $m['status'],
-        'active' => 0,
-        'completed' => 0,
-    ];
-}
-
-foreach (array_merge($stageCards['in_progress'], $stageCards['review']) as $wipCard) {
-    $ownerName = trim((string)($wipCard['locked_by_name'] ?? ''));
-    if ($ownerName !== '') {
-        $ownerKey = strtolower($ownerName);
-        if (!isset($memberStats[$ownerKey])) {
-            $memberStats[$ownerKey] = ['name' => $ownerName, 'role' => 'Assignee', 'status' => 'active', 'active' => 0, 'completed' => 0];
-        }
-        $memberStats[$ownerKey]['active']++;
-    }
-}
-
-// Map Done throughput from activity_logs first, then fill unlogged Done cards cleanly
-$doneLogCredits = [];
-foreach ($activityLogs as $lg) {
-    $act = $lg['action'] ?? '';
-    $det = strtolower($lg['details'] ?? '');
-    if ($act === 'card_moved' && (str_contains($det, 'done') || str_contains($det, 'complete') || str_contains($det, 'shipped'))) {
-        $uKey = strtolower(trim($lg['user_name']));
-        $doneLogCredits[$uKey] = ($doneLogCredits[$uKey] ?? 0) + 1;
-    }
-}
-$loggedDoneTotal = array_sum($doneLogCredits);
-foreach ($doneLogCredits as $uKey => $cnt) {
-    if (isset($memberStats[$uKey])) {
-        $memberStats[$uKey]['completed'] += $cnt;
-    }
-}
-if ($doneCount > $loggedDoneTotal) {
-    $pmKey = strtolower(trim($project['manager_name']));
-    $unattributed = $doneCount - $loggedDoneTotal;
-    if (isset($memberStats[$pmKey])) {
-        $memberStats[$pmKey]['completed'] += $unattributed;
-    }
-}
-
-$workloadLabels = [];
-$workloadActive = [];
-$workloadCompleted = [];
-$rosterRows = array_values($memberStats);
-foreach ($rosterRows as $mr) {
-    $roleAbbr = str_contains(strtolower($mr['role']), 'manager') ? 'PM' : explode(' ', trim($mr['role']))[0];
-    $workloadLabels[] = "{$mr['name']} ({$roleAbbr})";
-    $workloadActive[] = (int)$mr['active'];
-    $workloadCompleted[] = (int)$mr['completed'];
-}
-
-// 4. Real Multi-Timeframe Burndown & CFD Time Series (7D, 14D Sprint, All / 30D)
+// 3. Build Burndown and CFD series for 7D, 14D, or 30D windows
 function buildAnalyticsTimeframeSeries(
     int $days,
     array $cards,
@@ -351,7 +205,6 @@ function buildAnalyticsTimeframeSeries(
     for ($i = 0; $i < $days; $i++) {
         $dayTs = strtotime("-" . ($days - 1 - $i) . " days");
         $dayStr = date('Y-m-d', $dayTs);
-        $dayEndStr = $dayStr . ' 23:59:59';
         $labels[] = date('M j', $dayTs);
 
         if ($dayStr === $todayStr) {
@@ -404,16 +257,17 @@ function buildAnalyticsTimeframeSeries(
         }
     }
 
-    $startScope = max(array_merge([0], $actualRemaining, [$totalCurrent]));
+    $maxActual = !empty($actualRemaining) ? max($actualRemaining) : 0;
+    $startScope = max(0, $maxActual, $totalCurrent);
     $ideal = [];
     for ($i = 0; $i < $days; $i++) {
-        $ideal[] = $startScope > 0 ? round($startScope * (1.0 - ($i / max(1, $days - 1))), 1) : 0;
+        $ideal[] = ($startScope > 0) ? round($startScope * (1.0 - ($i / max(1, $days - 1))), 1) : 0;
     }
 
     $projCreatedTs = strtotime($project['created_at'] ?? 'today');
     $spanDays = max(1, min($days, (int)ceil((time() - $projCreatedTs) / 86400.0)));
     $velocityVal = round($doneInWindow / $spanDays, 2);
-    $velocityDisplay = $doneInWindow > 0 ? '~' . number_format($velocityVal, 1) . ' notes / day' : '0.0 notes / day';
+    $velocityDisplay = ($doneInWindow > 0) ? ('~' . number_format($velocityVal, 1) . ' notes / day') : '0.0 notes / day';
 
     $currentRem = max(0, $totalCurrent - $doneCount);
     if ($totalCurrent === 0) {
@@ -424,7 +278,7 @@ function buildAnalyticsTimeframeSeries(
         $paceLabel = '100% Complete';
     } elseif (!empty($project['due_date'])) {
         $projectedRelease = date('M d, Y', strtotime($project['due_date']));
-        $paceLabel = $doneCount > 0 ? 'Active Sprint Burn' : 'Sprint Starting';
+        $paceLabel = ($doneCount > 0) ? 'Active Sprint Burn' : 'Sprint Starting';
     } elseif ($velocityVal > 0) {
         $estDaysLeft = (int)ceil($currentRem / $velocityVal);
         $projectedRelease = date('M d, Y', strtotime("+{$estDaysLeft} days"));
@@ -454,6 +308,152 @@ function buildAnalyticsTimeframeSeries(
     ];
 }
 
+// 4. Bucket live cards by stage, aging, cycle time, and escalation flags
+$stageCards = ['todo' => [], 'in_progress' => [], 'review' => [], 'done' => []];
+$agingCounts = [0, 0, 0, 0];
+$escalatedCards = [];
+$cycleDaysList = [];
+$shippedThisWeek = 0;
+$nowTs = time();
+
+foreach ($cards as $idx => $card) {
+    $stage = classifyColumnStage($card['column_title'] ?? '');
+    $card['stage'] = $stage;
+    $cards[$idx]['stage'] = $stage;
+    $stageCards[$stage][] = $card;
+
+    if ($stage === 'in_progress' || $stage === 'review') {
+        $idleDays = max(0.0, ((float)($card['idle_seconds'] ?? 0)) / 86400.0);
+        $estHours = ($card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) ? (float)$card['estimated_hours'] : null;
+        $wipSec = ($card['wip_elapsed_seconds'] !== null) ? max(0.0, (float)$card['wip_elapsed_seconds']) : 0.0;
+        $halfCapSec = ($estHours !== null) ? ($estHours * 1800.0) : null;
+        $isWipWarning = ($stage === 'in_progress' && $halfCapSec !== null && $wipSec >= ($halfCapSec * 0.75));
+
+        if ($idleDays >= 7.0) {
+            $agingCounts[3]++;
+            $card['escalation_reason'] = 'Idle ' . round($idleDays, 1) . ' days in ' . $card['column_title'];
+            $card['escalation_severity'] = 2;
+            $escalatedCards[] = $card;
+        } elseif ($isWipWarning) {
+            $agingCounts[2]++;
+            $elapsedHrs = round($wipSec / 3600.0, 1);
+            $capHrs = round($estHours * 0.5, 1);
+            $card['escalation_reason'] = "At {$elapsedHrs}h / {$capHrs}h 50% WIP lock threshold in {$card['column_title']}";
+            $card['escalation_severity'] = 1;
+            $escalatedCards[] = $card;
+        } elseif ($idleDays >= 5.0) {
+            $agingCounts[2]++;
+        } elseif ($idleDays >= 3.0) {
+            $agingCounts[1]++;
+        } else {
+            $agingCounts[0]++;
+        }
+    } elseif ($stage === 'done') {
+        $startTs = strtotime($card['in_progress_started_at'] ?: $card['created_at']);
+        $endTs = strtotime($card['updated_at'] ?: $card['created_at']);
+        $rawDays = ($endTs > $startTs) ? (($endTs - $startTs) / 86400.0) : 0.0;
+        if ($rawDays < 0.05 && $card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) {
+            $cycleDaysList[] = min(5.0, max(0.1, round(((float)$card['estimated_hours']) / 8.0, 1)));
+        } else {
+            $cycleDaysList[] = max(0.1, round($rawDays, 1));
+        }
+        if ($endTs >= ($nowTs - 7 * 86400)) {
+            $shippedThisWeek++;
+        }
+    }
+}
+
+usort($escalatedCards, function ($a, $b) {
+    return ($b['escalation_severity'] ?? 0) <=> ($a['escalation_severity'] ?? 0);
+});
+
+$totalCards = count($cards);
+$backlogCount = count($stageCards['todo']);
+$inProgressCount = count($stageCards['in_progress']);
+$reviewCount = count($stageCards['review']);
+$doneCount = count($stageCards['done']);
+$activeWip = $inProgressCount + $reviewCount;
+
+$targetCards = $totalCards;
+$completionPct = ($totalCards > 0) ? (int)round(($doneCount / $totalCards) * 100) : 0;
+$avgCycleTime = !empty($cycleDaysList) ? round(array_sum($cycleDaysList) / count($cycleDaysList), 1) : 0.0;
+
+$activeMemberCount = 0;
+foreach ($members as $m) {
+    if ($m['status'] === 'active') {
+        $activeMemberCount++;
+    }
+}
+$wipLimit = max(4, max(1, $activeMemberCount) * 2);
+$blockedAlerts = count($escalatedCards);
+$flaggedCard = $escalatedCards[0] ?? null;
+
+$distCounts = [
+    'backlog' => $backlogCount,
+    'progress' => $inProgressCount,
+    'review' => $reviewCount,
+    'done' => $doneCount,
+];
+$distPcts = computeDistPercentages($distCounts, $totalCards);
+
+// 5. Compute developer workload balance & roster throughput
+$memberStats = [];
+foreach ($members as $m) {
+    $key = strtolower(trim($m['name']));
+    $memberStats[$key] = [
+        'name' => $m['name'],
+        'role' => $m['role'] ?: 'Contributor',
+        'status' => $m['status'],
+        'active' => 0,
+        'completed' => 0,
+    ];
+}
+
+foreach (array_merge($stageCards['in_progress'], $stageCards['review']) as $wipCard) {
+    $ownerName = trim((string)($wipCard['locked_by_name'] ?? ''));
+    if ($ownerName !== '') {
+        $ownerKey = strtolower($ownerName);
+        if (!isset($memberStats[$ownerKey])) {
+            $memberStats[$ownerKey] = ['name' => $ownerName, 'role' => 'Assignee', 'status' => 'active', 'active' => 0, 'completed' => 0];
+        }
+        $memberStats[$ownerKey]['active']++;
+    }
+}
+
+$doneLogCredits = [];
+foreach ($activityLogs as $lg) {
+    $act = $lg['action'] ?? '';
+    $det = strtolower($lg['details'] ?? '');
+    if ($act === 'card_moved' && (str_contains($det, 'done') || str_contains($det, 'complete') || str_contains($det, 'shipped'))) {
+        $uKey = strtolower(trim($lg['user_name']));
+        $doneLogCredits[$uKey] = ($doneLogCredits[$uKey] ?? 0) + 1;
+    }
+}
+$loggedDoneTotal = array_sum($doneLogCredits);
+foreach ($doneLogCredits as $uKey => $cnt) {
+    if (isset($memberStats[$uKey])) {
+        $memberStats[$uKey]['completed'] += $cnt;
+    }
+}
+if ($doneCount > $loggedDoneTotal) {
+    $pmKey = strtolower(trim($project['manager_name']));
+    $unattributed = $doneCount - $loggedDoneTotal;
+    if (isset($memberStats[$pmKey])) {
+        $memberStats[$pmKey]['completed'] += $unattributed;
+    }
+}
+
+$workloadLabels = [];
+$workloadActive = [];
+$workloadCompleted = [];
+$rosterRows = array_values($memberStats);
+foreach ($rosterRows as $mr) {
+    $roleAbbr = str_contains(strtolower($mr['role']), 'manager') ? 'PM' : explode(' ', trim($mr['role']))[0];
+    $workloadLabels[] = "{$mr['name']} ({$roleAbbr})";
+    $workloadActive[] = (int)$mr['active'];
+    $workloadCompleted[] = (int)$mr['completed'];
+}
+
 $timeframesPayload = [
     '7' => buildAnalyticsTimeframeSeries(7, $cards, $project, $backlogCount, $inProgressCount, $reviewCount, $doneCount),
     '14' => buildAnalyticsTimeframeSeries(14, $cards, $project, $backlogCount, $inProgressCount, $reviewCount, $doneCount),
@@ -463,7 +463,8 @@ $activeSeries = $timeframesPayload[(string)$timeframe];
 $throughputPerDay = $activeSeries['burndown']['velocity_num'];
 
 $defaultPmNote = 'Keep work-in-progress balanced across the team and review aged or 50%-cap cards promptly.';
-$pmNoteDisplay = trim((string)($project['pm_note'] ?? '')) !== '' ? trim((string)$project['pm_note']) : $defaultPmNote;
+$savedPmNote = trim((string)($project['pm_note'] ?? ''));
+$pmNoteDisplay = ($savedPmNote !== '') ? $savedPmNote : $defaultPmNote;
 
 $analyticsPayload = [
     'project_id' => $projectId,
@@ -490,9 +491,9 @@ $analyticsPayload = [
         'data' => $agingCounts,
     ],
     'workload' => [
-        'labels' => $workloadLabels ?: ['Project Team (Empty)'],
-        'active' => $workloadActive ?: [0],
-        'completed' => $workloadCompleted ?: [0],
+        'labels' => !empty($workloadLabels) ? $workloadLabels : ['Project Team (Empty)'],
+        'active' => !empty($workloadActive) ? $workloadActive : [0],
+        'completed' => !empty($workloadCompleted) ? $workloadCompleted : [0],
     ],
     'distribution' => [
         'backlog' => ['count' => $backlogCount, 'pct' => $distPcts['backlog']],
@@ -504,6 +505,7 @@ $analyticsPayload = [
 
 $k = $analyticsPayload['kpis'];
 $dist = $analyticsPayload['distribution'];
+$isOverWip = ($k['active_wip'] > $k['wip_limit']);
 
 $pageTitle = 'StickyFlow — Analytics (' . $project['title'] . ')';
 $activePage = 'analytics';
@@ -532,10 +534,15 @@ include __DIR__ . '/includes/header.php';
         </select>
 
         <?php if (!empty($subTeams)): ?>
-          <select class="select-dropdown" id="analyticsSubTeamSelect" onchange="window.location.href='analytics.php?project_id=<?= $projectId ?>&timeframe=' + (document.getElementById('analyticsBoardSelect')?.dataset.timeframe || '<?= $timeframe ?>') + '&sub_team=' + this.value">
+          <select class="select-dropdown" id="analyticsSubTeamSelect" onchange="var boardEl=document.getElementById('analyticsBoardSelect'); var tf=boardEl ? (boardEl.dataset.timeframe || '<?= $timeframe ?>') : '<?= $timeframe ?>'; window.location.href='analytics.php?project_id=<?= $projectId ?>&timeframe=' + tf + '&sub_team=' + this.value">
             <option value="all" <?= $subTeamFilter === 'all' ? 'selected' : '' ?>><?= $isPm ? 'All Sub-Teams' : 'My Authorized Tracks' ?></option>
             <option value="general" <?= $subTeamFilter === 'general' ? 'selected' : '' ?>>General (Shared)</option>
-            <?php foreach ($subTeams as $st): $stId = (int)$st['id']; if (!canUserAccessSubTeam($roleCtx, $stId)) continue; ?>
+            <?php foreach ($subTeams as $st):
+              $stId = (int)$st['id'];
+              if (!canUserAccessSubTeam($roleCtx, $stId)) {
+                  continue;
+              }
+            ?>
               <option value="<?= $stId ?>" <?= (string)$subTeamFilter === (string)$stId ? 'selected' : '' ?>><?= e($st['name']) ?></option>
             <?php endforeach; ?>
           </select>
@@ -548,7 +555,7 @@ include __DIR__ . '/includes/header.php';
       </div>
     </section>
 
-    <!-- Executive KPI Ribbon (FR-017) -->
+    <!-- Executive KPI Ribbon -->
     <section class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-top"><span>Completed Cards</span><span class="kpi-dot" style="background:#5ca980;"></span></div>
@@ -559,15 +566,15 @@ include __DIR__ . '/includes/header.php';
 
       <div class="kpi-card">
         <div class="kpi-top"><span>Avg Cycle Time</span><span class="kpi-dot" style="background:#5795d6;"></span></div>
-        <div class="kpi-val" id="kpiCycleTimeVal"><?= number_format((float)$k['avg_cycle_time'], 1) ?> <small style="font-size:16px; font-weight:600; color:var(--muted);">days</small></div>
+        <div class="kpi-val" id="kpiCycleTimeVal"><?= number_format((float)$k['avg_cycle_time'], 1) ?> <small class="text-muted" style="font-size:16px; font-weight:600;">days</small></div>
         <div class="kpi-badge"><span><?= $k['completed_cards'] > 0 ? 'Measured from live cards' : 'Awaiting first completion' ?></span></div>
         <div class="kpi-sub">From &lsquo;In Progress&rsquo; to &lsquo;Done&rsquo;</div>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-top"><span>Active WIP Saturation</span><span class="kpi-dot" style="background:<?= $k['active_wip'] > $k['wip_limit'] ? '#d9534f' : '#eeaf48' ?>;"></span></div>
-        <div class="kpi-val" id="kpiWipVal"><?= (int)$k['active_wip'] ?> <small style="font-size:16px; font-weight:600; color:var(--muted);">notes</small></div>
-        <div class="kpi-badge" style="color:<?= $k['active_wip'] > $k['wip_limit'] ? '#d9534f' : '#eeaf48' ?>;"><span><?= $k['active_wip'] > $k['wip_limit'] ? 'Over WIP Limit' : '&check; Optimal WIP' ?> (Limit: <?= (int)$k['wip_limit'] ?>)</span></div>
+        <div class="kpi-top"><span>Active WIP Saturation</span><span class="kpi-dot" style="background:<?= $isOverWip ? '#d9534f' : '#eeaf48' ?>;"></span></div>
+        <div class="kpi-val" id="kpiWipVal"><?= (int)$k['active_wip'] ?> <small class="text-muted" style="font-size:16px; font-weight:600;">notes</small></div>
+        <div class="kpi-badge" style="color:<?= $isOverWip ? '#d9534f' : '#eeaf48' ?>;"><span><?= $isOverWip ? 'Over WIP Limit' : '&check; Optimal WIP' ?> (Limit: <?= (int)$k['wip_limit'] ?>)</span></div>
         <div class="kpi-sub">Prevents multitasking bottlenecks</div>
       </div>
 
@@ -579,7 +586,7 @@ include __DIR__ . '/includes/header.php';
       </div>
     </section>
 
-    <!-- Tabs & Zero-Reload <200ms Timeframe Selector (FR-018, NFR-002) -->
+    <!-- Tabs & Timeframe Switcher -->
     <section class="tabs-bar">
       <div class="tabs-group">
         <button type="button" class="tab-btn <?= $initialTab === 'burndown' ? 'active' : '' ?>" data-tab="burndown" onclick="AnalyticsView.switchTab('burndown')">📈 Sprint Burndown &amp; Velocity</button>
@@ -589,7 +596,7 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <div class="time-group">
-        <span style="font-size:11px; font-weight:700; color:var(--muted); margin-right:4px;">Timeframe:</span>
+        <span class="text-muted" style="font-size:11px; font-weight:700; margin-right:4px;">Timeframe:</span>
         <button type="button" class="time-btn <?= $timeframe === 7 ? 'active' : '' ?>" data-timeframe="7" onclick="AnalyticsView.switchTimeframe(7)">7D</button>
         <button type="button" class="time-btn <?= $timeframe === 14 ? 'active' : '' ?>" data-timeframe="14" onclick="AnalyticsView.switchTimeframe(14)">14D Sprint</button>
         <button type="button" class="time-btn <?= $timeframe === 30 ? 'active' : '' ?>" data-timeframe="30" onclick="AnalyticsView.switchTimeframe(30)">All</button>
@@ -603,16 +610,16 @@ include __DIR__ . '/includes/header.php';
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h3><span>Sprint Burndown Progress</span> <span id="burndownPaceBadge" style="font-size:11px; padding:2px 8px; border-radius:99px; background:color-mix(in srgb, var(--primary) 15%, transparent); color:var(--primary); font-weight:800;"><?= e($analyticsPayload['burndown']['pace_label']) ?></span></h3>
+                <h3><span>Sprint Burndown Progress</span> <span id="burndownPaceBadge" class="role-tier-pill tier-pm"><?= e($analyticsPayload['burndown']['pace_label']) ?></span></h3>
                 <p id="burndownSubtitle">Ideal task burn line vs actual remaining sticky notes across <?= $timeframe ?> sprint days</p>
               </div>
-              <div style="font-size:12px; font-weight:700; color:var(--muted); display:flex; gap:14px;">
+              <div class="text-muted" style="font-size:12px; font-weight:700; display:flex; gap:14px;">
                 <span>&mdash; - Ideal Pace</span>
-                <span style="color:var(--primary);">&bull; Actual Remaining</span>
+                <span class="text-primary">&bull; Actual Remaining</span>
               </div>
             </div>
             <div class="chart-container"><canvas id="burndownChartCanvas"></canvas></div>
-            <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); display:flex; justify-content:space-between; font-size:12px; color:var(--muted);">
+            <div class="border-top-line text-muted" style="margin-top:14px; padding-top:10px; display:flex; justify-content:space-between; font-size:12px;">
               <span>Projected Release: <b id="burndownProjectedRelease"><?= e($analyticsPayload['burndown']['projected_release']) ?></b></span>
               <span>Velocity: <b id="burndownVelocity"><?= e($analyticsPayload['burndown']['velocity']) ?></b></span>
             </div>
@@ -620,7 +627,7 @@ include __DIR__ . '/includes/header.php';
 
           <div class="side-stack">
             <div class="widget-card">
-              <div class="widget-header"><span>Column Distribution</span><span style="font-size:11px; color:var(--muted);"><?= (int)$totalCards ?> Total Notes</span></div>
+              <div class="widget-header"><span>Column Distribution</span><span class="text-muted" style="font-size:11px;"><?= (int)$totalCards ?> Total Notes</span></div>
               <div class="dist-row">
                 <div class="dist-label"><span style="color:#eeaf48;">&bull; Backlog</span><span><?= (int)$dist['backlog']['count'] ?> cards (<?= (int)$dist['backlog']['pct'] ?>%)</span></div>
                 <div class="dist-bar-track"><div class="dist-bar-fill" style="width:<?= (int)$dist['backlog']['pct'] ?>%; background:#eeaf48;"></div></div>
@@ -657,7 +664,7 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="project_id" value="<?= $projectId ?>">
                   <input type="hidden" name="timeframe" value="<?= $timeframe ?>">
                   <input type="hidden" name="sub_team" value="<?= e($subTeamFilter) ?>">
-                  <textarea name="pm_note" id="pmNoteInput" class="pm-note-textarea" rows="3" placeholder="Share sprint priorities or release notes..."><?= e(trim((string)($project['pm_note'] ?? '')) !== '' ? $project['pm_note'] : $defaultPmNote) ?></textarea>
+                  <textarea name="pm_note" id="pmNoteInput" class="pm-note-textarea" rows="3" placeholder="Share sprint priorities or release notes..."><?= e($pmNoteDisplay) ?></textarea>
                   <div style="display:flex;justify-content:flex-end;gap:6px;">
                     <button type="button" class="button ghost" style="min-height:28px;font-size:11px;padding:0 10px;" onclick="AnalyticsView.togglePmNoteEdit()">Cancel</button>
                     <button type="submit" class="button primary" id="pmNoteSaveBtn" style="min-height:28px;font-size:11px;padding:0 12px;">Save PM Note</button>
@@ -674,15 +681,15 @@ include __DIR__ . '/includes/header.php';
         <div class="panel-card">
           <div class="panel-header">
             <div>
-              <h3><span>Cumulative Flow Diagram (CFD)</span> <span style="font-size:11px; padding:2px 8px; border-radius:99px; background:color-mix(in srgb, #5795d6 15%, transparent); color:#5795d6; font-weight:800;"><?= $activeWip <= $wipLimit ? 'Stable Pipeline Flow' : 'WIP Bottleneck Alert' ?></span></h3>
+              <h3><span>Cumulative Flow Diagram (CFD)</span> <span class="role-tier-pill tier-pm"><?= !$isOverWip ? 'Stable Pipeline Flow' : 'WIP Bottleneck Alert' ?></span></h3>
               <p id="cfdSubtitle">Work accumulation across columns derived from live database timestamps</p>
             </div>
           </div>
           <div class="chart-container" style="height:330px;"><canvas id="cfdChartCanvas"></canvas></div>
-          <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line); display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:14px; font-size:12px;">
-            <div style="background:var(--surface-soft); padding:12px; border-radius:12px;"><strong>Uniform Band Width</strong><span style="color:var(--muted); display:block;">Current Active WIP is <?= (int)$activeWip ?> cards against limit <?= (int)$wipLimit ?>.</span></div>
-            <div style="background:var(--surface-soft); padding:12px; border-radius:12px;"><strong>Departure Velocity</strong><span style="color:var(--muted); display:block;">Cards clear Done at <?= number_format((float)$throughputPerDay, 1) ?> tasks/day.</span></div>
-            <div style="background:var(--surface-soft); padding:12px; border-radius:12px;"><strong>Little's Law Validation</strong><span style="color:var(--muted); display:block;">Avg Cycle (<?= number_format((float)$avgCycleTime, 1) ?>d) &bull; Active WIP (<?= (int)$activeWip ?>) / Rate (<?= number_format((float)$throughputPerDay, 1) ?>/day).</span></div>
+          <div class="border-top-line" style="margin-top:18px; padding-top:14px; display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; font-size:12px;">
+            <div class="surface-soft-box" style="padding:12px; border-radius:12px;"><strong>Uniform Band Width</strong><span class="text-muted" style="display:block;">Current Active WIP is <?= (int)$activeWip ?> cards against limit <?= (int)$wipLimit ?>.</span></div>
+            <div class="surface-soft-box" style="padding:12px; border-radius:12px;"><strong>Departure Velocity</strong><span class="text-muted" style="display:block;">Cards clear Done at <?= number_format((float)$throughputPerDay, 1) ?> tasks/day.</span></div>
+            <div class="surface-soft-box" style="padding:12px; border-radius:12px;"><strong>Little's Law Validation</strong><span class="text-muted" style="display:block;">Avg Cycle (<?= number_format((float)$avgCycleTime, 1) ?>d) &bull; Active WIP (<?= (int)$activeWip ?>) / Rate (<?= number_format((float)$throughputPerDay, 1) ?>/day).</span></div>
           </div>
         </div>
       </div>
@@ -693,10 +700,10 @@ include __DIR__ . '/includes/header.php';
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h3><span>WIP Card Aging Distribution</span> <span id="agingStatusBadge" style="font-size:11px; padding:2px 8px; border-radius:99px; background:color-mix(in srgb, <?= $blockedAlerts > 0 ? '#eeaf48' : '#5ca980' ?> 15%, transparent); color:<?= $blockedAlerts > 0 ? '#eeaf48' : '#5ca980' ?>; font-weight:800;"><?= $blockedAlerts > 0 ? "{$blockedAlerts} Note(s) Needing Attention" : 'All WIP Tasks Fresh' ?></span></h3>
+                <h3><span>WIP Card Aging Distribution</span> <span id="agingStatusBadge" class="role-tier-pill <?= $blockedAlerts > 0 ? 'tier-leader' : 'tier-pm' ?>"><?= $blockedAlerts > 0 ? "{$blockedAlerts} Note(s) Needing Attention" : 'All WIP Tasks Fresh' ?></span></h3>
                 <p>Days active sticky notes have remained in progress or review without updates</p>
               </div>
-              <div style="font-size:12px; color:var(--muted); font-weight:700;">Escalation Threshold: <b>7 Days Idle / 50% Lock</b></div>
+              <div class="text-muted" style="font-size:12px; font-weight:700;">Escalation Threshold: <b>7 Days Idle / 50% Lock</b></div>
             </div>
             <div class="chart-container"><canvas id="agingChartCanvas"></canvas></div>
           </div>
@@ -705,7 +712,7 @@ include __DIR__ . '/includes/header.php';
             <div class="widget-card">
               <div class="widget-header"><span style="color:<?= $flaggedCard ? '#d9534f' : '#235c47' ?>;"><?= $flaggedCard ? '⚠️ Anti-Starvation Trigger' : '✓ Anti-Starvation Clear' ?></span></div>
               <?php if ($flaggedCard): ?>
-                <div class="note-box note-yellow" style="padding:14px; transform:rotate(-0.5deg);">
+                <div class="note-box note-yellow" style="padding:14px;">
                   <div style="display:flex; justify-content:space-between; font-size:10px; font-weight:800; text-transform:uppercase;">
                     <span id="blockerCardPill" style="background:#d9534f; color:#fff; padding:2px 6px; border-radius:6px;"><?= e($flaggedCard['priority']) ?> Priority</span>
                     <span>#TASK-<?= (int)$flaggedCard['id'] ?></span>
@@ -757,22 +764,22 @@ include __DIR__ . '/includes/header.php';
 
           <div class="side-stack">
             <div class="widget-card">
-              <div class="widget-header"><span>Roster Throughput</span><span style="font-size:11px; color:var(--muted);"><?= count($rosterRows) ?> <?= count($rosterRows) === 1 ? 'Member' : 'Members' ?></span></div>
+              <div class="widget-header"><span>Roster Throughput</span><span class="text-muted" style="font-size:11px;"><?= count($rosterRows) ?> <?= count($rosterRows) === 1 ? 'Member' : 'Members' ?></span></div>
               <?php if (!empty($rosterRows)): ?>
                 <?php foreach ($rosterRows as $idx => $mr): ?>
-                  <div class="roster-row" <?= $idx === count($rosterRows) - 1 ? 'style="margin-bottom:0;"' : '' ?>>
+                  <div class="roster-row" <?= ($idx === count($rosterRows) - 1) ? 'style="margin-bottom:0;"' : '' ?>>
                     <div>
                       <strong><?= e($mr['name']) ?></strong>
-                      <div style="font-size:10px; color:var(--muted);"><?= e($mr['role']) ?><?= $mr['status'] === 'pending' ? ' (Pending Invite)' : '' ?></div>
+                      <div class="text-muted" style="font-size:10px;"><?= e($mr['role']) ?><?= ($mr['status'] === 'pending') ? ' (Pending Invite)' : '' ?></div>
                     </div>
                     <div style="text-align:right;">
-                      <span style="font-weight:800; color:var(--primary);"><?= (int)$mr['active'] ?> Active</span>
-                      <div style="font-size:10px; color:var(--muted);"><?= (int)$mr['completed'] ?> Shipped</div>
+                      <span class="text-primary" style="font-weight:800;"><?= (int)$mr['active'] ?> Active</span>
+                      <div class="text-muted" style="font-size:10px;"><?= (int)$mr['completed'] ?> Shipped</div>
                     </div>
                   </div>
                 <?php endforeach; ?>
               <?php else: ?>
-                <div style="font-size:12px; color:var(--muted); padding:10px 0;">No team members recorded for this board yet.</div>
+                <div class="text-muted" style="font-size:12px; padding:10px 0;">No team members recorded for this board yet.</div>
               <?php endif; ?>
             </div>
           </div>
@@ -782,7 +789,7 @@ include __DIR__ . '/includes/header.php';
 
     <footer class="footer-bar">
       <div><strong>StickyFlow Lean Flow Engine Active</strong> <span>Little's Law, Cumulative Flow Diagram and WIP Saturation dynamically calculated from MySQL.</span></div>
-      <div style="color:var(--primary); font-weight:700;">&check; Flow Architecture Fully Synchronized</div>
+      <div class="text-primary" style="font-weight:700;">&check; Flow Architecture Fully Synchronized</div>
     </footer>
   </div>
 </main>

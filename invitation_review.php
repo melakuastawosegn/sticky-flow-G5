@@ -7,7 +7,7 @@
 
 require_once __DIR__ . '/config/database.php';
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $user = requireAuth();
 $userId = (int)$user['id'];
 $userEmail = $user['email'];
@@ -207,7 +207,7 @@ include __DIR__ . '/includes/header.php';
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
             <?php if (!empty($invitation['sub_team_name'])): ?>
-              <span class="subteam-pill" style="--st-col:<?= e($invitation['sub_team_color'] ?: '#235c47') ?>;"><?= e($invitation['sub_team_name']) ?></span>
+              <span class="subteam-pill <?= e(getTrackColorClass($invitation['sub_team_color'] ?? '')) ?>"><?= e($invitation['sub_team_name']) ?></span>
             <?php endif; ?>
             <?php if (($invitation['invited_access_role'] ?? 'member') === 'leader'): ?>
               <span class="role-tier-pill tier-leader">&#9733; Sub-Team Leader</span>
@@ -227,15 +227,15 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-info-card">
           <div>
             <div class="eyebrow" style="margin-bottom:6px;">Project Duration</div>
-            <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['duration'] ?: '3 Months') ?></div>
-            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;"><?= e($invitation['sprints'] ?: '6 Bi-weekly Sprints') ?></p>
+            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= e($invitation['duration'] ?: '3 Months') ?></div>
+            <p class="text-muted" style="margin:4px 0 0; font-size:12px;"><?= e($invitation['sprints'] ?: '6 Bi-weekly Sprints') ?></p>
           </div>
-          <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:4px;">
-            <div style="display:flex; justify-content:space-between; color:var(--muted);">
-              <span>Kickoff:</span> <strong style="color:var(--text);"><?= e($invitation['start_date'] ?: date('Y-m-d')) ?></strong>
+          <div class="border-top-line" style="margin-top:14px; padding-top:10px; font-size:12px; display:flex; flex-direction:column; gap:4px;">
+            <div class="text-muted" style="display:flex; justify-content:space-between;">
+              <span>Kickoff:</span> <strong class="text-main"><?= e($invitation['start_date'] ?: date('Y-m-d')) ?></strong>
             </div>
-            <div style="display:flex; justify-content:space-between; color:var(--muted);">
-              <span>Target Release:</span> <strong style="color:var(--text);"><?= e($invitation['due_date'] ?: '2027-02-28') ?></strong>
+            <div class="text-muted" style="display:flex; justify-content:space-between;">
+              <span>Target Release:</span> <strong class="text-main"><?= e($invitation['due_date'] ?: '2027-02-28') ?></strong>
             </div>
           </div>
         </div>
@@ -243,14 +243,14 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-info-card">
           <div>
             <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role &amp; Track</div>
-            <div style="font:800 22px 'Manrope', sans-serif; color:var(--text);"><?= e($invitation['role']) ?></div>
-            <p style="margin:4px 0 0; color:var(--muted); font-size:12px;">
+            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= e($invitation['role']) ?></div>
+            <p class="text-muted" style="margin:4px 0 0; font-size:12px;">
               <?= !empty($invitation['sub_team_name']) ? e($invitation['sub_team_name']) . ' Sub-Team' : 'General / Shared Board' ?>
               &bull;
               <?= ($invitation['invited_access_role'] ?? 'member') === 'leader' ? 'Delegated Track Leader' : 'Sub-Team Contributor' ?>
             </p>
           </div>
-          <div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line); font-size:12px; display:flex; flex-direction:column; gap:3px; color:var(--muted);">
+          <div class="border-top-line text-muted" style="margin-top:14px; padding-top:10px; font-size:12px; display:flex; flex-direction:column; gap:3px;">
             <div>&check; Build interactive Kanban components</div>
             <div>&check; Implement sticky-note task flows</div>
             <div>&check; Collaborate on sprint deliverables</div>
@@ -267,7 +267,7 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <footer class="invitation-actions-footer">
-        <span style="font-size:12px; color:var(--muted);">Responding updates your workspace and unlocks the Kanban board.</span>
+        <span class="text-muted" style="font-size:12px;">Responding updates your workspace and unlocks the Kanban board.</span>
         <div style="display:flex; align-items:center; gap:10px;">
           <form method="POST" action="invitation_review.php" style="display:inline;">
             <?= csrfField() ?>
@@ -288,7 +288,7 @@ include __DIR__ . '/includes/header.php';
     <?php else: ?>
       <div class="panel-card" style="max-width:520px;margin:20px auto;text-align:center;padding:34px;">
         <h3 style="margin-top:0;">No Pending Invitations</h3>
-        <p style="color:var(--muted);font-size:13px;">You do not have an open invitation right now. Trigger a demo invitation or return to your workspace.</p>
+        <p class="text-muted" style="font-size:13px;">You do not have an open invitation right now. Trigger a demo invitation or return to your workspace.</p>
         <div style="display:flex;gap:10px;justify-content:center;margin-top:16px;">
           <a href="dashboard.php" class="button ghost">&larr; Back to Projects</a>
           <form method="POST" action="invitation_review.php">

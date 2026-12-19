@@ -1,8 +1,5 @@
 <?php
-/**
- * StickyFlow Shared Header & Topbar Shell (Owned by Member 1 + Contextual Slots)
- * Styled after stickyflow-plain-js editorial system (favicon, exact 42px topbar controls, theme chrome).
- */
+// Shared Page Header, Topbar Navigation & Notification Bell
 
 require_once __DIR__ . '/notifications_helper.php';
 
@@ -13,33 +10,39 @@ $boardToolbarHtml = $boardToolbarHtml ?? '';
 $hideTopbar = $hideTopbar ?? false;
 $currentUser = getAuthUser();
 
-$notifData = ['unread_count' => 0, 'has_pending_invitation' => false, 'invitation' => null, 'invitations' => [], 'notifications' => []];
+$notifData = [
+    'unread_count' => 0,
+    'has_pending_invitation' => false,
+    'invitation' => null,
+    'invitations' => [],
+    'notifications' => [],
+];
+
 if ($currentUser && !$hideTopbar) {
     try {
-        $notifData = getUserNotificationsData(Database::getConnection(), $currentUser);
+        $notifData = getUserNotificationsData(getDbConnection(), $currentUser);
     } catch (Throwable $ex) {
         // Ignore gracefully before DB setup
     }
 }
 ?>
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="csrf-token" content="<?= e(csrfToken()) ?>" />
   <title><?= e($pageTitle) ?></title>
   <link rel="icon" type="image/png" href="favicon.png" />
-  <script>
-    (function() {
-      var saved = localStorage.getItem('stickyflow-theme') || 'light';
-      document.documentElement.setAttribute('data-theme', saved);
-    })();
-  </script>
   <script src="assets/js/vendor/chart.umd.min.js"></script>
   <link rel="stylesheet" href="assets/css/style.css" />
 </head>
 <body>
+<script>
+  if (localStorage.getItem('stickyflow-theme') === 'dark') {
+    document.body.className = 'dark-mode';
+  }
+</script>
 <?php if (!$hideTopbar): ?>
   <div class="app-shell">
     <?php if ($currentUser): ?>
@@ -71,7 +74,7 @@ if ($currentUser && !$hideTopbar) {
             <?= $boardToolbarHtml ?>
           <?php endif; ?>
 
-          <!-- Notification Bell & Popover (Member 4) -->
+          <!-- Notification Bell Dropdown -->
           <div style="position: relative;">
             <button type="button" class="bell-button <?= $notifData['unread_count'] > 0 ? 'bell-ringing' : '' ?>" id="bellBtn" title="Notifications" aria-label="Notifications">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -89,20 +92,21 @@ if ($currentUser && !$hideTopbar) {
               </div>
               <div id="notifDropdownBody">
                 <?php
-                  $invList = $notifData['invitations'] ?? (!empty($notifData['invitation']) ? [$notifData['invitation']] : []);
+                  $invList = $notifData['invitations'];
                   foreach ($invList as $inv):
                     $invTs = !empty($inv['created_at']) ? date('M j, g:i a', strtotime($inv['created_at'])) : 'Just now';
+                    $invSender = $inv['sender_name'] ?: $inv['manager_name'];
                 ?>
                   <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;">
                     <div class="notif-card-top">
-                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($inv['manager_name'], 0, 1))) ?></div>
+                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($invSender, 0, 1))) ?></div>
                       <strong>Project Invitation</strong>
-                      <span style="margin-left:auto;font-size:10px;color:var(--muted);"><?= e($invTs) ?></span>
+                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= e($invTs) ?></span>
                     </div>
                     <p class="notif-card-desc">
-                      <b><?= e($inv['sender_name'] ?: $inv['manager_name']) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
+                      <b><?= e($invSender) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
                       <?php if (!empty($inv['sub_team_name'])): ?>
-                        <span class="subteam-pill" style="--st-col:<?= e($inv['sub_team_color'] ?: '#235c47') ?>;font-size:10px;padding:1px 7px;"><?= e($inv['sub_team_name']) ?></span>
+                        <span class="subteam-pill <?= e(getTrackColorClass($inv['sub_team_color'] ?? '')) ?>" style="font-size:10px;padding:1px 7px;"><?= e($inv['sub_team_name']) ?></span>
                       <?php endif; ?>
                       <?php if (($inv['invited_access_role'] ?? 'member') === 'leader'): ?>
                         <span class="role-tier-pill tier-leader" style="font-size:10px;padding:1px 7px;">Leader</span>
@@ -121,7 +125,7 @@ if ($currentUser && !$hideTopbar) {
                     <div class="notif-card-top">
                       <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($n['sender_name'] ?: 'S', 0, 1))) ?></div>
                       <strong><?= e($n['title']) ?></strong>
-                      <span style="margin-left:auto;font-size:10px;color:var(--muted);"><?= e($notifTs) ?></span>
+                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= e($notifTs) ?></span>
                     </div>
                     <p class="notif-card-desc">
                       <?= e($n['message']) ?>
@@ -139,7 +143,7 @@ if ($currentUser && !$hideTopbar) {
 
                 <?php if ($notifData['unread_count'] === 0): ?>
                   <div class="notif-empty">
-                    <p style="margin:0 0 10px;color:var(--muted);font-size:12px;">No unread notifications</p>
+                    <p class="text-muted" style="margin:0 0 10px;font-size:12px;">No unread notifications</p>
                     <form method="POST" action="invitation_review.php">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="trigger_demo">
@@ -149,7 +153,7 @@ if ($currentUser && !$hideTopbar) {
                     </form>
                   </div>
                 <?php else: ?>
-                  <div style="padding:8px 12px;border-top:1px solid var(--line);text-align:right;">
+                  <div class="border-top-line" style="padding:8px 12px;text-align:right;">
                     <form method="POST" action="invitation_review.php" style="display:inline;">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="mark_notifications_read">
@@ -161,7 +165,6 @@ if ($currentUser && !$hideTopbar) {
             </div>
           </div>
 
-          <!-- Theme Toggle (NFR-006) -->
           <button type="button" class="icon-button" id="themeToggleBtn" data-action="toggle-theme" title="Toggle color theme" aria-label="Toggle color theme">
             <svg id="sunIcon" style="display: none;" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
@@ -171,7 +174,6 @@ if ($currentUser && !$hideTopbar) {
             </svg>
           </button>
 
-          <!-- Compact Avatar + Sign Out Button (matching stickyflow-plain-js) -->
           <a href="logout.php" class="signout-button" id="signOutBtn" title="Signed in as <?= e($currentUser['name'] ?? 'User') ?> — Sign out">
             <span id="userAvatarInitial"><?= e(strtoupper(substr($currentUser['name'] ?? 'U', 0, 1))) ?></span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

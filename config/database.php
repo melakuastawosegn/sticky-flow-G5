@@ -1,8 +1,5 @@
 <?php
-/**
- * StickyFlow Database Connection & Shared PHP Core Utilities (XAMPP Pure Multi-Page Stack)
- * Aligned with SRS v1.2 (FR-007 Isolation, Security NFR-009, NFR-010, NFR-012)
- */
+// StickyFlow Database Connection & Shared Procedural Helpers
 
 if (session_status() === PHP_SESSION_NONE) {
     $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -17,65 +14,64 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-class Database {
-    private static ?PDO $instance = null;
+// Connect to MySQL once per request using PDO prepared statements
+function getDbConnection(): PDO {
+    static $pdo = null;
+    if ($pdo !== null) {
+        return $pdo;
+    }
 
-    public static function getConnection(): PDO {
-        if (self::$instance === null) {
-            $localConfig = file_exists(__DIR__ . '/config.local.php') ? (include __DIR__ . '/config.local.php') : [];
-            if (!is_array($localConfig)) {
-                $localConfig = [];
-            }
-
-            $host = getenv('DB_HOST') ?: ($localConfig['DB_HOST'] ?? 'localhost');
-            $port = getenv('DB_PORT') ?: ($localConfig['DB_PORT'] ?? '3306');
-            $dbname = getenv('DB_NAME') ?: ($localConfig['DB_NAME'] ?? 'stickyflow');
-            $user = getenv('DB_USER') ?: ($localConfig['DB_USER'] ?? 'root');
-            $pass = getenv('DB_PASS') !== false ? getenv('DB_PASS') : ($localConfig['DB_PASS'] ?? '');
-
-            $dsn = "mysql:host={$host};port={$port};dbname={$dbname};charset=utf8mb4";
-            $options = [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES => false,
-            ];
-
-            try {
-                self::$instance = new PDO($dsn, $user, $pass, $options);
-            } catch (PDOException $e) {
-                http_response_code(500);
-                $safeMsg = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
-                echo "<!DOCTYPE html><html lang='en'><body style='font-family:Segoe UI,sans-serif;padding:40px;background:#f5f5f0;color:#1c1e1c;'>"
-                    . "<div style='max-width:560px;margin:0 auto;background:#fff;padding:28px;border-radius:16px;border:1px solid #dedfd8;'>"
-                    . "<h2 style='margin-top:0;color:#235c47;'>StickyFlow Database Setup Required</h2>"
-                    . "<p style='color:#777b75;font-size:14px;'>Could not connect to MySQL database <code>stickyflow</code>: {$safeMsg}</p>"
-                    . "<p><a href='database/setup.php' style='display:inline-block;padding:10px 18px;background:#235c47;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;'>Open 1-Click Database Setup &rarr;</a></p>"
-                    . "</div></body></html>";
-                exit;
-            }
+    $localConfig = [];
+    if (file_exists(__DIR__ . '/config.local.php')) {
+        $loaded = include __DIR__ . '/config.local.php';
+        if (is_array($loaded)) {
+            $localConfig = $loaded;
         }
-        return self::$instance;
+    }
+
+    $host = getenv('DB_HOST') ?: ($localConfig['DB_HOST'] ?? 'localhost');
+    $port = getenv('DB_PORT') ?: ($localConfig['DB_PORT'] ?? '3306');
+    $dbname = getenv('DB_NAME') ?: ($localConfig['DB_NAME'] ?? 'stickyflow');
+    $user = getenv('DB_USER') ?: ($localConfig['DB_USER'] ?? 'root');
+    $passEnv = getenv('DB_PASS');
+    $pass = ($passEnv !== false) ? $passEnv : ($localConfig['DB_PASS'] ?? '');
+
+    $dsn = "mysql:host={$host};port={$port};dbname={$dbname};charset=utf8mb4";
+    $options = [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ];
+
+    try {
+        $pdo = new PDO($dsn, $user, $pass, $options);
+        return $pdo;
+    } catch (PDOException $ex) {
+        http_response_code(500);
+        $safeMsg = htmlspecialchars($ex->getMessage(), ENT_QUOTES, 'UTF-8');
+        echo "<!DOCTYPE html><html lang='en'><body style='font-family:Segoe UI,sans-serif;padding:40px;background:#f5f5f0;color:#1c1e1c;'>"
+            . "<div style='max-width:560px;margin:0 auto;background:#fff;padding:28px;border-radius:16px;border:1px solid #dedfd8;'>"
+            . "<h2 style='margin-top:0;color:#235c47;'>StickyFlow Database Setup Required</h2>"
+            . "<p style='color:#777b75;font-size:14px;'>Could not connect to MySQL database <code>stickyflow</code>: {$safeMsg}</p>"
+            . "<p><a href='database/setup.php' style='display:inline-block;padding:10px 18px;background:#235c47;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;'>Open 1-Click Database Setup &rarr;</a></p>"
+            . "</div></body></html>";
+        exit;
     }
 }
 
-/**
- * XSS-safe HTML entity escaping (NFR-012).
- */
+// Escape output safely for HTML
 function e(mixed $value): string {
-    return htmlspecialchars((string)($value ?? ''), ENT_QUOTES, 'UTF-8');
+    if ($value === null) {
+        return '';
+    }
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 }
 
-/**
- * Safe relative HTTP redirect helper.
- */
 function redirect(string $url): void {
     header("Location: {$url}");
     exit;
 }
 
-/**
- * Store a one-time flash notification message rendered by includes/footer.php.
- */
 function setFlash(string $message, string $type = 'success'): void {
     $_SESSION['stickyflow_flash'] = [
         'message' => $message,
@@ -83,9 +79,6 @@ function setFlash(string $message, string $type = 'success'): void {
     ];
 }
 
-/**
- * Consume and return the pending flash message, if any.
- */
 function getFlash(): ?array {
     if (empty($_SESSION['stickyflow_flash'])) {
         return null;
@@ -95,30 +88,21 @@ function getFlash(): ?array {
     return $flash;
 }
 
-/**
- * Return authenticated session user array or null when signed out.
- */
 function getAuthUser(): ?array {
     return $_SESSION['stickyflow_user'] ?? null;
 }
 
-/**
- * Protect PHP pages by redirecting unauthenticated visitors to login.php.
- */
 function requireAuth(): array {
     $user = getAuthUser();
     if (!$user) {
         setFlash('Please sign in to access your StickyFlow workspace.', 'error');
         $target = $_SERVER['REQUEST_URI'] ?? '';
-        $suffix = $target ? '?redirect=' . urlencode(basename($target)) : '';
+        $suffix = $target !== '' ? '?redirect=' . urlencode(basename($target)) : '';
         redirect('login.php' . $suffix);
     }
     return $user;
 }
 
-/**
- * Build an absolute/shareable application URL relative to the current XAMPP directory.
- */
 function appUrl(string $relativePath): string {
     $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
@@ -126,25 +110,6 @@ function appUrl(string $relativePath): string {
     return "{$protocol}://{$host}{$dir}/" . ltrim($relativePath, '/');
 }
 
-/**
- * Render an HTTP 403/404 access-denied notice and halt execution cleanly.
- */
-function denyAccess(string $title, string $message, int $statusCode = 403, string $backHref = 'dashboard.php', string $backLabel = 'Back to Projects'): void {
-    http_response_code($statusCode);
-    setFlash($message, 'error');
-    include __DIR__ . '/../includes/header.php';
-    echo '<main class="main-wrap" style="padding-top:40px;"><div class="panel-card" style="max-width:560px;margin:0 auto;text-align:center;padding:36px;">';
-    echo '<h2 style="margin-top:0;color:#d9534f;">' . e($title) . '</h2>';
-    echo '<p style="color:var(--muted);line-height:1.6;">' . e($message) . '</p>';
-    echo '<div style="margin-top:20px;"><a href="' . e($backHref) . '" class="button primary">&larr; ' . e($backLabel) . '</a></div>';
-    echo '</div></main>';
-    include __DIR__ . '/../includes/footer.php';
-    exit;
-}
-
-/**
- * Generate or return the per-session CSRF synchronization token (NFR-012).
- */
 function csrfToken(): string {
     if (empty($_SESSION['stickyflow_csrf']) || !is_string($_SESSION['stickyflow_csrf'])) {
         $_SESSION['stickyflow_csrf'] = bin2hex(random_bytes(32));
@@ -152,18 +117,12 @@ function csrfToken(): string {
     return $_SESSION['stickyflow_csrf'];
 }
 
-/**
- * Render a hidden CSRF input field for HTML forms.
- */
 function csrfField(): string {
     return '<input type="hidden" name="csrf_token" value="' . e(csrfToken()) . '">';
 }
 
-/**
- * Verify submitted CSRF token and halt with 403 Forbidden if invalid.
- */
 function verifyCsrfOrFail(string $backHref = 'dashboard.php', string $backLabel = 'Return safely'): void {
-    $submitted = (string)($_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
+    $submitted = (string)($_POST['csrf_token'] ?? ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
     $expected = csrfToken();
     if ($submitted === '' || !hash_equals($expected, $submitted)) {
         denyAccess(
@@ -176,9 +135,20 @@ function verifyCsrfOrFail(string $backHref = 'dashboard.php', string $backLabel 
     }
 }
 
-/**
- * Normalize workflow column title to canonical stage bucket.
- */
+function denyAccess(string $title, string $message, int $statusCode = 403, string $backHref = 'dashboard.php', string $backLabel = 'Back to Projects'): void {
+    http_response_code($statusCode);
+    setFlash($message, 'error');
+    include __DIR__ . '/../includes/header.php';
+    echo '<main class="main-wrap" style="padding-top:40px;"><div class="panel-card" style="max-width:560px;margin:0 auto;text-align:center;padding:36px;">';
+    echo '<h2 style="margin-top:0;color:#d9534f;">' . e($title) . '</h2>';
+    echo '<p class="text-muted" style="line-height:1.6;">' . e($message) . '</p>';
+    echo '<div style="margin-top:20px;"><a href="' . e($backHref) . '" class="button primary">&larr; ' . e($backLabel) . '</a></div>';
+    echo '</div></main>';
+    include __DIR__ . '/../includes/footer.php';
+    exit;
+}
+
+// Map column titles to standard workflow stages
 function classifyColumnStage(string $title): string {
     $lower = strtolower(trim($title));
     if (str_contains($lower, 'done') || str_contains($lower, 'complete') || str_contains($lower, 'shipped')) {
@@ -193,9 +163,46 @@ function classifyColumnStage(string $title): string {
     return 'todo';
 }
 
-/**
- * Compute full Role-Based Sub-Team Access context for a user on a project.
- */
+// Map sub-team hex color to a clean CSS helper class
+function getTrackColorClass(?string $hex): string {
+    $clean = strtolower(trim((string)$hex));
+    $map = [
+        '#5795d6' => 'track-blue',
+        '#5ca980' => 'track-green',
+        '#a575ca' => 'track-purple',
+        '#eeaf48' => 'track-amber',
+        '#d9534f' => 'track-red',
+        '#235c47' => 'track-forest',
+    ];
+    return $map[$clean] ?? 'track-forest';
+}
+
+function resolveRoleBadgeClass(string $role): string {
+    $r = strtolower($role);
+    if (str_contains($r, 'manager') || str_contains($r, 'pm')) return 'role-pm';
+    if (str_contains($r, 'front')) return 'role-frontend';
+    if (str_contains($r, 'back')) return 'role-backend';
+    if (str_contains($r, 'ui') || str_contains($r, 'ux') || str_contains($r, 'design')) return 'role-uiux';
+    if (str_contains($r, 'qa') || str_contains($r, 'test')) return 'role-qa';
+    if (str_contains($r, 'dev')) return 'role-devops';
+    return 'role-fullstack';
+}
+
+// Find the first accessible project when project_id is omitted
+function findDefaultProjectId(PDO $pdo, array $user): int {
+    $stmt = $pdo->prepare("
+        SELECT `id` FROM `projects`
+        WHERE `manager_id` = ? OR `is_sample` = 1 OR `id` IN (
+            SELECT `project_id` FROM `project_members` WHERE LOWER(`email`) = LOWER(?) AND `status` = 'active'
+        )
+        ORDER BY `is_sample` DESC, `id` ASC
+        LIMIT 1
+    ");
+    $stmt->execute([(int)$user['id'], $user['email']]);
+    return (int)$stmt->fetchColumn();
+}
+
+// Build role and sub-team permission context for a user inside a project
 function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
     $projectId = (int)$project['id'];
     $userId = (int)$user['id'];
@@ -204,10 +211,10 @@ function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
     $stmtTeams = $pdo->prepare("SELECT * FROM `sub_teams` WHERE `project_id` = ? ORDER BY `id` ASC");
     $stmtTeams->execute([$projectId]);
     $subTeams = $stmtTeams->fetchAll();
+
     $subTeamsById = [];
     $ledSubTeams = [];
     $ledSubTeamIds = [];
-
     foreach ($subTeams as $st) {
         $stId = (int)$st['id'];
         $st['id'] = $stId;
@@ -228,23 +235,30 @@ function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
     $stmtMem->execute([$projectId, $userId, $user['email']]);
     $memberRow = $stmtMem->fetch() ?: null;
 
-    $assignedSubTeamId = ($memberRow && !empty($memberRow['sub_team_id'])) ? (int)$memberRow['sub_team_id'] : null;
-    if ($assignedSubTeamId !== null && !isset($subTeamsById[$assignedSubTeamId])) {
-        $assignedSubTeamId = null;
+    $assignedSubTeamId = null;
+    if ($memberRow && !empty($memberRow['sub_team_id'])) {
+        $candidateId = (int)$memberRow['sub_team_id'];
+        if (isset($subTeamsById[$candidateId])) {
+            $assignedSubTeamId = $candidateId;
+        }
     }
 
     $isLeader = !$isPm && !empty($ledSubTeamIds);
-    $allowedSubTeamIds = array_values(array_unique(array_merge(
-        $ledSubTeamIds,
-        $assignedSubTeamId !== null ? [$assignedSubTeamId] : []
-    )));
+    $allowedSubTeamIds = $ledSubTeamIds;
+    if ($assignedSubTeamId !== null && !in_array($assignedSubTeamId, $allowedSubTeamIds, true)) {
+        $allowedSubTeamIds[] = $assignedSubTeamId;
+    }
 
     if ($isPm) {
         $tier = 'pm';
         $badge = 'Project Manager';
     } elseif ($isLeader) {
         $tier = 'leader';
-        $badge = implode(' & ', array_map(fn($st) => $st['name'], $ledSubTeams)) . ' Leader';
+        $names = [];
+        foreach ($ledSubTeams as $led) {
+            $names[] = $led['name'];
+        }
+        $badge = implode(' & ', $names) . ' Leader';
     } elseif ($assignedSubTeamId !== null && isset($subTeamsById[$assignedSubTeamId])) {
         $tier = 'member';
         $badge = $subTeamsById[$assignedSubTeamId]['name'] . ' Member';
@@ -268,9 +282,6 @@ function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
     ];
 }
 
-/**
- * Determine whether user may view/work on a given sub-team track (NULL = General/Shared).
- */
 function canUserAccessSubTeam(array $roleCtx, ?int $subTeamId): bool {
     if (!empty($roleCtx['is_pm'])) {
         return true;
@@ -281,9 +292,6 @@ function canUserAccessSubTeam(array $roleCtx, ?int $subTeamId): bool {
     return in_array($subTeamId, $roleCtx['allowed_sub_team_ids'], true);
 }
 
-/**
- * Determine whether user may override 50% WIP locks inside a given sub-team track.
- */
 function canUserOverrideSubTeamLock(array $roleCtx, ?int $subTeamId): bool {
     if (!empty($roleCtx['is_pm'])) {
         return true;
@@ -291,9 +299,6 @@ function canUserOverrideSubTeamLock(array $roleCtx, ?int $subTeamId): bool {
     return $subTeamId !== null && $subTeamId > 0 && in_array($subTeamId, $roleCtx['led_sub_team_ids'], true);
 }
 
-/**
- * Build SQL AND predicate filtering task cards to user's permitted sub-teams + General (NULL).
- */
 function buildSubTeamSqlFilter(array $roleCtx, string $alias = 't'): array {
     if (!empty($roleCtx['is_pm'])) {
         return ['', []];
@@ -306,9 +311,7 @@ function buildSubTeamSqlFilter(array $roleCtx, string $alias = 't'): array {
     return [" AND ({$alias}.`sub_team_id` IS NULL OR {$alias}.`sub_team_id` IN ({$placeholders}))", $ids];
 }
 
-/**
- * Enforce FR-007 team-level project visibility and compute PM + Sub-Team RBAC context.
- */
+// Verify project membership/ownership and load its sub-team RBAC context
 function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
     $stmt = $pdo->prepare("
         SELECT p.*,
@@ -334,9 +337,6 @@ function checkProjectAccess(PDO $pdo, int $projectId, array $user): ?array {
     return $project;
 }
 
-/**
- * Record an event in activity_logs for flow analytics & audit history.
- */
 function logActivity(PDO $pdo, int $projectId, string $userName, string $action, string $details): void {
     $stmt = $pdo->prepare("
         INSERT INTO `activity_logs` (`project_id`, `user_name`, `action`, `details`)

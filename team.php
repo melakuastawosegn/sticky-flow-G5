@@ -1,32 +1,17 @@
 <?php
-/**
- * StickyFlow Team Directory, Custom Sub-Teams & Role-Based Leadership (WP-04 / Member 4)
- * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full team-* design tokens in style.css.
- * Implements FR-012 (PM & Delegated Leader RBAC 403), FR-013 (Single & Batch Invites),
- * Custom Sub-Team Structure Creation (Frontend, Backend, Authentication, Custom Tracks),
- * Leader Assignment, and Sub-Team Scoped Invitations.
- */
+// StickyFlow Team Directory, Custom Sub-Teams & Role-Based Leadership
 
 require_once __DIR__ . '/config/database.php';
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $user = requireAuth();
 $userId = (int)$user['id'];
+
 $projectId = (int)($_GET['project_id'] ?? ($_POST['project_id'] ?? 0));
-
-if (!$projectId) {
-    $stmtFirst = $pdo->prepare("
-        SELECT id FROM `projects`
-        WHERE manager_id = ? OR is_sample = 1 OR id IN (
-            SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
-        )
-        ORDER BY is_sample DESC, id ASC LIMIT 1
-    ");
-    $stmtFirst->execute([$userId, $user['email']]);
-    $projectId = (int)$stmtFirst->fetchColumn();
+if ($projectId <= 0) {
+    $projectId = findDefaultProjectId($pdo, $user);
 }
-
-if (!$projectId) {
+if ($projectId <= 0) {
     setFlash('Select or create a project first to manage its team.', 'error');
     redirect('dashboard.php');
 }
@@ -43,6 +28,7 @@ $ledSubTeamIds = $roleCtx['led_sub_team_ids'];
 $subTeams = $roleCtx['sub_teams'];
 $subTeamsById = $roleCtx['sub_teams_by_id'];
 
+// Sync access_role between 'leader' and 'member' based on remaining led sub-teams
 function syncMemberAccessRoleFromLeadership(PDO $pdo, int $projectId, int $managerId, int $targetUserId): void {
     if ($targetUserId <= 0 || $targetUserId === $managerId) {
         return;
@@ -53,6 +39,13 @@ function syncMemberAccessRoleFromLeadership(PDO $pdo, int $projectId, int $manag
     $newRole = $leadsCount > 0 ? 'leader' : 'member';
     $pdo->prepare("UPDATE `project_members` SET `access_role` = ? WHERE `project_id` = ? AND `user_id` = ? AND `access_role` != 'pm'")
         ->execute([$newRole, $projectId, $targetUserId]);
+}
+
+function sendLeaderNotification(PDO $pdo, int $targetUserId, int $projectId, string $senderName, string $message, string $badgeTitle): void {
+    $pdo->prepare("
+        INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
+        VALUES (?, ?, ?, 'Assigned Sub-Team Leader', ?, ?, 0)
+    ")->execute([$targetUserId, $senderName, $projectId, $message, $badgeTitle]);
 }
 
 function dispatchInvitationRecord(
@@ -81,6 +74,7 @@ function dispatchInvitationRecord(
         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
     ")->execute([(int)$project['id'], $targetUserId ?: null, $subTeamId, $name, $email, $role, $accessRole, $color]);
 
+    $fallbackNote = 'You have been invited to join ' . $subTeamName . ' on ' . $project['title'] . '.';
     $pdo->prepare("
         INSERT INTO `project_invitations` (`project_id`, `sub_team_id`, `sender_id`, `sender_name`, `recipient_email`, `role`, `invited_access_role`, `duration`, `sprints`, `start_date`, `due_date`, `note`, `status`)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, 'pending')
@@ -95,11 +89,12 @@ function dispatchInvitationRecord(
         $project['duration'] ?? '3 Months',
         $project['sprints'] ?? '6 Bi-weekly Sprints',
         $project['due_date'] ?? null,
-        $note ?: 'You have been invited to join ' . $subTeamName . ' on ' . $project['title'] . '.',
+        $note !== '' ? $note : $fallbackNote,
     ]);
 
     if ($targetUserId) {
-        $roleSummary = $accessRole === 'leader' ? "{$role} • {$subTeamName} Leader" : "{$role} • {$subTeamName}";
+        $roleSummary = ($accessRole === 'leader') ? "{$role} • {$subTeamName} Leader" : "{$role} • {$subTeamName}";
+        $leaderTag = ($accessRole === 'leader') ? ' [Sub-Team Leader]' : '';
         $pdo->prepare("
             INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
             VALUES (?, ?, ?, 'Project Invitation', ?, ?, 0)
@@ -107,23 +102,13 @@ function dispatchInvitationRecord(
             (int)$targetUserId,
             $inviterUser['name'],
             (int)$project['id'],
-            "{$inviterUser['name']} invited you to join {$project['title']} ({$subTeamName}) as {$role}" . ($accessRole === 'leader' ? ' [Sub-Team Leader]' : '') . '.',
+            "{$inviterUser['name']} invited you to join {$project['title']} ({$subTeamName}) as {$role}{$leaderTag}.",
             $roleSummary,
         ]);
     }
 }
 
-function resolveRoleBadgeClass(string $role): string {
-    $r = strtolower($role);
-    if (str_contains($r, 'manager') || str_contains($r, 'pm')) return 'role-pm';
-    if (str_contains($r, 'front')) return 'role-frontend';
-    if (str_contains($r, 'back')) return 'role-backend';
-    if (str_contains($r, 'ui') || str_contains($r, 'ux') || str_contains($r, 'design')) return 'role-uiux';
-    if (str_contains($r, 'qa') || str_contains($r, 'test')) return 'role-qa';
-    if (str_contains($r, 'dev')) return 'role-devops';
-    return 'role-fullstack';
-}
-
+// Handle POST actions for custom sub-teams, leadership, and invitations
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $teamRedirect = "team.php?project_id={$projectId}";
@@ -162,11 +147,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         try {
-            $stmtIns = $pdo->prepare("
-                INSERT INTO `sub_teams` (`project_id`, `name`, `description`, `color`, `leader_user_id`, `leader_name`)
-                VALUES (?, ?, ?, ?, ?, ?)
-            ");
-            $stmtIns->execute([$projectId, $name, $description ?: null, $color, $leaderUserId, $leaderName]);
+            $stmtIns = $pdo->prepare("INSERT INTO `sub_teams` (`project_id`, `name`, `description`, `color`, `leader_user_id`, `leader_name`) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmtIns->execute([$projectId, $name, $description !== '' ? $description : null, $color, $leaderUserId, $leaderName]);
             $newSubTeamId = (int)$pdo->lastInsertId();
 
             if ($leaderMemRow) {
@@ -174,20 +156,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = ? WHERE `id` = ?")
                     ->execute([$newSubTeamId, $newRole, (int)$leaderMemRow['id']]);
                 if ($leaderUserId !== $userId) {
-                    $pdo->prepare("
-                        INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
-                        VALUES (?, ?, ?, 'Assigned Sub-Team Leader', ?, ?, 0)
-                    ")->execute([
-                        $leaderUserId,
-                        $user['name'],
-                        $projectId,
-                        "{$user['name']} assigned you as Leader of the {$name} sub-team on {$project['title']}.",
-                        "{$name} Leader",
-                    ]);
+                    sendLeaderNotification($pdo, $leaderUserId, $projectId, $user['name'], "{$user['name']} assigned you as Leader of the {$name} sub-team on {$project['title']}.", "{$name} Leader");
                 }
             }
 
-            logActivity($pdo, $projectId, $user['name'], 'subteam_created', "Created custom sub-team \"{$name}\"" . ($leaderName ? " led by {$leaderName}" : ''));
+            $detail = "Created custom sub-team \"{$name}\"" . ($leaderName ? " led by {$leaderName}" : '');
+            logActivity($pdo, $projectId, $user['name'], 'subteam_created', $detail);
             setFlash("Custom sub-team \"{$name}\" created" . ($leaderName ? " with {$leaderName} as Leader." : '.'), 'success');
         } catch (PDOException $ex) {
             if ((string)$ex->getCode() === '23000') {
@@ -213,8 +187,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $oldLeaderUserId = $targetSt['leader_user_id'] !== null ? (int)$targetSt['leader_user_id'] : 0;
 
         if ($leaderMemberId <= 0) {
-            $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `id` = ?")
-                ->execute([$subTeamId]);
+            $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `id` = ?")->execute([$subTeamId]);
             if ($oldLeaderUserId > 0) {
                 syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], $oldLeaderUserId);
             }
@@ -247,16 +220,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($newLeaderUserId !== $userId) {
-            $pdo->prepare("
-                INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
-                VALUES (?, ?, ?, 'Assigned Sub-Team Leader', ?, ?, 0)
-            ")->execute([
-                $newLeaderUserId,
-                $user['name'],
-                $projectId,
-                "{$user['name']} promoted you to Sub-Team Leader for {$targetSt['name']} on {$project['title']}.",
-                "{$targetSt['name']} Leader",
-            ]);
+            sendLeaderNotification($pdo, $newLeaderUserId, $projectId, $user['name'], "{$user['name']} promoted you to Sub-Team Leader for {$targetSt['name']} on {$project['title']}.", "{$targetSt['name']} Leader");
         }
 
         logActivity($pdo, $projectId, $user['name'], 'subteam_leader_assigned', "Assigned {$memRow['name']} as Leader of {$targetSt['name']}");
@@ -307,8 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if ($memUserId === (int)$project['manager_id']) {
-            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'pm' WHERE `id` = ?")
-                ->execute([$subTeamVal, $memberId]);
+            $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'pm' WHERE `id` = ?")->execute([$subTeamVal, $memberId]);
             setFlash('Updated Project Manager track affiliation.', 'success');
             redirect($teamRedirect);
         }
@@ -325,7 +288,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stName = $subTeamsById[$subTeamVal]['name'];
             setFlash("{$memRow['name']} assigned to {$stName} as Sub-Team Leader.", 'success');
         } else {
-            // If this member previously led a sub-team, clear leadership when set to regular member
             if ($memUserId > 0) {
                 $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `project_id` = ? AND `leader_user_id` = ?")
                     ->execute([$projectId, $memUserId]);
@@ -356,7 +318,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect($teamRedirect);
     }
 
-    // Actions available to BOTH PM and Delegated Sub-Team Leaders
     if (in_array($action, ['invite_single', 'invite_batch', 'resend_invite'], true)) {
         if (!$isPm && !$isLeader) {
             denyAccess('403 Forbidden • Invitation Permission Required', 'Only the Project Manager or a Sub-Team Leader can send invitations.', 403, $teamRedirect, 'Back to Team');
@@ -364,7 +325,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($action === 'resend_invite') {
             $email = strtolower(trim($_POST['email'] ?? ''));
-            if ($email) {
+            if ($email !== '') {
                 $stmtMemCheck = $pdo->prepare("SELECT `sub_team_id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?) LIMIT 1");
                 $stmtMemCheck->execute([$projectId, $email]);
                 $invRowSubTeam = $stmtMemCheck->fetchColumn();
@@ -406,7 +367,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $role = trim($_POST['role'] ?? 'Frontend Engineer');
             $note = trim($_POST['note'] ?? '');
 
-            if (empty($name) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 setFlash('Please provide a valid developer name and email address.', 'error');
                 redirect($teamRedirect);
             }
@@ -428,10 +389,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $role = trim($_POST['role'] ?? 'Frontend Engineer');
             $note = trim($_POST['note'] ?? '');
 
-            $emails = array_values(array_unique(array_filter(
-                array_map(fn($em) => strtolower(trim($em)), preg_split('/[\n,]+/', $rawEmails)),
-                fn($em) => (bool)filter_var($em, FILTER_VALIDATE_EMAIL)
-            )));
+            $emails = [];
+            foreach (preg_split('/[\n,]+/', $rawEmails) as $piece) {
+                $cleanEmail = strtolower(trim($piece));
+                if (filter_var($cleanEmail, FILTER_VALIDATE_EMAIL) && !in_array($cleanEmail, $emails, true)) {
+                    $emails[] = $cleanEmail;
+                }
+            }
 
             if (empty($emails)) {
                 setFlash('Please provide at least one valid email address.', 'error');
@@ -472,10 +436,13 @@ $stmtMem = $pdo->prepare($sqlMembers);
 $stmtMem->execute($params);
 $members = $stmtMem->fetchAll();
 
-// Active members eligible to lead a sub-team
-$eligibleLeaders = array_values(array_filter($members, fn($m) => $m['status'] === 'active' && !empty($m['user_id'])));
+$eligibleLeaders = [];
+foreach ($members as $m) {
+    if ($m['status'] === 'active' && !empty($m['user_id'])) {
+        $eligibleLeaders[] = $m;
+    }
+}
 
-// Count members & tasks per sub-team for summary cards
 $subTeamStats = [];
 foreach ($subTeams as $st) {
     $subTeamStats[(int)$st['id']] = ['members' => 0, 'tasks' => 0];
@@ -505,6 +472,30 @@ $counts = $stmtCounts->fetch();
 
 $joinLink = appUrl("index.php?join={$projectId}");
 
+// Build readable text for banner and invite card headers
+$ledTrackNames = [];
+foreach ($roleCtx['led_sub_teams'] as $ledSt) {
+    $ledTrackNames[] = $ledSt['name'];
+}
+$ledTrackCsv = implode(', ', $ledTrackNames);
+
+if ($isPm) {
+    $bannerTitle = 'Project Manager (Full Control)';
+    $bannerDesc = 'Create custom sub-teams, assign Sub-Team Leaders, and manage all tracks & invites.';
+    $subTeamsSubtitle = 'Define any custom sub-team structure (Frontend, Backend, Authentication, QA, etc.) and appoint a Sub-Team Leader per track.';
+    $inviteSubtitle = 'Invite engineers into any sub-team (or General) as Members or Sub-Team Leaders.';
+} elseif ($isLeader) {
+    $bannerTitle = $roleCtx['badge'] . ' (Delegated Track Lead)';
+    $bannerDesc = 'Manage cards & override WIP locks in your sub-team, and invite developers to your track.';
+    $subTeamsSubtitle = 'Your board access follows this hierarchy: Leaders manage their sub-team; Members view only their assigned track + General.';
+    $inviteSubtitle = 'Invite developers directly into your led sub-team (' . $ledTrackCsv . ').';
+} else {
+    $bannerTitle = $roleCtx['badge'] . ' (Scoped Access)';
+    $bannerDesc = 'Board & analytics access is scoped to your assigned sub-team. Only ' . $project['manager_name'] . ' or a track Leader can invite members.';
+    $subTeamsSubtitle = 'Your board access follows this hierarchy: Leaders manage their sub-team; Members view only their assigned track + General.';
+    $inviteSubtitle = 'Project Manager or Sub-Team Leader permissions required to invite developers.';
+}
+
 $pageTitle = 'StickyFlow — Team & Sub-Teams';
 $activePage = 'team';
 $activeProjectId = $projectId;
@@ -528,16 +519,8 @@ include __DIR__ . '/includes/header.php';
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
         <div>
-          <?php if ($isPm): ?>
-            <strong>Project Manager (Full Control)</strong>
-            <span>Create custom sub-teams, assign Sub-Team Leaders, and manage all tracks &amp; invites.</span>
-          <?php elseif ($isLeader): ?>
-            <strong><?= e($roleCtx['badge']) ?> (Delegated Track Lead)</strong>
-            <span>Manage cards &amp; override WIP locks in your sub-team, and invite developers to your track.</span>
-          <?php else: ?>
-            <strong><?= e($roleCtx['badge']) ?> (Scoped Access)</strong>
-            <span>Board &amp; analytics access is scoped to your assigned sub-team. Only <?= e($project['manager_name']) ?> or a track Leader can invite members.</span>
-          <?php endif; ?>
+          <strong><?= e($bannerTitle) ?></strong>
+          <span><?= e($bannerDesc) ?></span>
         </div>
       </div>
     </div>
@@ -562,16 +545,12 @@ include __DIR__ . '/includes/header.php';
     </div>
   </section>
 
-  <!-- Custom Sub-Team Structure & Leadership Management -->
+  <!-- Custom Sub-Team Structure & Leadership -->
   <section class="team-card subteams-section" id="subTeamsStructureSection">
     <div class="team-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
       <div>
         <h3>Custom Sub-Teams &amp; Track Leaders</h3>
-        <p>
-          <?= $isPm
-              ? 'Define any custom sub-team structure (Frontend, Backend, Authentication, QA, etc.) and appoint a Sub-Team Leader per track.'
-              : 'Your board access follows this hierarchy: Leaders manage their sub-team; Members view only their assigned track + General.' ?>
-        </p>
+        <p><?= e($subTeamsSubtitle) ?></p>
       </div>
       <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>">Your Role: <?= e($roleCtx['badge']) ?></span>
     </div>
@@ -643,8 +622,10 @@ include __DIR__ . '/includes/header.php';
           $stats = $subTeamStats[$stId] ?? ['members' => 0, 'tasks' => 0];
           $isMyLed = in_array($stId, $ledSubTeamIds, true);
           $isMyAssigned = ($roleCtx['assigned_sub_team_id'] === $stId);
+          $trackCls = getTrackColorClass($st['color'] ?? '');
+          $cardHighlight = $isMyLed ? 'subteam-mine-lead' : ($isMyAssigned ? 'subteam-mine' : '');
         ?>
-          <div class="subteam-card <?= $isMyLed ? 'subteam-mine-lead' : ($isMyAssigned ? 'subteam-mine' : '') ?>" style="--subteam-color:<?= e($st['color'] ?: '#235c47') ?>;">
+          <div class="subteam-card <?= e($trackCls) ?> <?= e($cardHighlight) ?>">
             <div class="subteam-card-head">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;">
                 <span class="subteam-dot" style="background:<?= e($st['color'] ?: '#235c47') ?>;"></span>
@@ -662,7 +643,7 @@ include __DIR__ . '/includes/header.php';
               <?php if (!empty($st['leader_name'])): ?>
                 <strong class="subteam-leader-chip">&#9733; <?= e($st['leader_name']) ?></strong>
               <?php else: ?>
-                <span style="color:var(--muted);font-size:12px;">Unassigned</span>
+                <span class="text-muted" style="font-size:12px;">Unassigned</span>
               <?php endif; ?>
             </div>
 
@@ -702,18 +683,12 @@ include __DIR__ . '/includes/header.php';
   </section>
 
   <div class="team-content-grid">
-    <!-- Left: Dispatch Developer Invitations (PM or Sub-Team Leader) -->
+    <!-- Left: Dispatch Developer Invitations -->
     <div class="team-card">
       <div class="team-card-header">
         <div>
           <h3>Dispatch Developer Invitations</h3>
-          <p>
-            <?= $isPm
-                ? 'Invite engineers into any sub-team (or General) as Members or Sub-Team Leaders.'
-                : ($isLeader
-                    ? 'Invite developers directly into your led sub-team (' . e(implode(', ', array_map(fn($s) => $s['name'], $roleCtx['led_sub_teams']))) . ').'
-                    : 'Project Manager or Sub-Team Leader permissions required to invite developers.') ?>
-          </p>
+          <p><?= e($inviteSubtitle) ?></p>
         </div>
       </div>
 
@@ -820,7 +795,7 @@ include __DIR__ . '/includes/header.php';
       </div>
     </div>
 
-    <!-- Right: Team Directory & Sub-Team Assignments -->
+    <!-- Right: Team Directory & Role Assignments -->
     <div class="team-card">
       <div class="team-card-header">
         <div>
@@ -855,11 +830,11 @@ include __DIR__ . '/includes/header.php';
       <div class="roster-list">
         <?php if (!empty($members)): ?>
           <?php foreach ($members as $m):
-            $isActive = $m['status'] === 'active';
+            $isActive = ($m['status'] === 'active');
             $roleCls = resolveRoleBadgeClass($m['role']);
             $mSubId = !empty($m['sub_team_id']) ? (int)$m['sub_team_id'] : null;
             $mSubName = $m['sub_team_name'] ?? 'General';
-            $mSubColor = $m['sub_team_color'] ?? '#777b75';
+            $mTrackCls = !empty($m['sub_team_color']) ? getTrackColorClass($m['sub_team_color']) : '';
             $mTier = $m['access_role'] ?? 'member';
             if ((int)($m['user_id'] ?? 0) === (int)$project['manager_id']) {
                 $mTier = 'pm';
@@ -867,10 +842,11 @@ include __DIR__ . '/includes/header.php';
                 $mTier = 'leader';
             }
             $canResend = $isPm || ($isLeader && $mSubId !== null && in_array($mSubId, $ledSubTeamIds, true));
+            $searchKey = strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'] . ' ' . $mSubName . ' ' . $mTier);
           ?>
             <div class="roster-item"
-                 data-subteam="<?= $mSubId ?: 'general' ?>"
-                 data-search="<?= e(strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'] . ' ' . $mSubName . ' ' . $mTier)) ?>">
+                 data-subteam="<?= $mSubId ? (int)$mSubId : 'general' ?>"
+                 data-search="<?= e($searchKey) ?>">
               <div class="roster-user-info">
                 <div class="dev-avatar" style="background:<?= e($m['avatar_color'] ?: '#5795d6') ?>;">
                   <?= e(strtoupper(substr($m['name'] ?: 'D', 0, 1))) ?>
@@ -882,7 +858,12 @@ include __DIR__ . '/includes/header.php';
               </div>
 
               <div class="roster-badges">
-                <span class="subteam-pill" style="--st-col:<?= e($mSubColor) ?>;"><?= e($mSubName) ?></span>
+                <?php if ($mSubId): ?>
+                  <span class="subteam-pill <?= e($mTrackCls) ?>"><?= e($mSubName) ?></span>
+                <?php else: ?>
+                  <span class="card-subteam-pill is-general">General</span>
+                <?php endif; ?>
+
                 <?php if ($mTier === 'pm'): ?>
                   <span class="role-tier-pill tier-pm">PM</span>
                 <?php elseif ($mTier === 'leader'): ?>
@@ -890,6 +871,7 @@ include __DIR__ . '/includes/header.php';
                 <?php else: ?>
                   <span class="role-tier-pill tier-member">Member</span>
                 <?php endif; ?>
+
                 <span class="role-badge <?= e($roleCls) ?>"><?= e($m['role']) ?></span>
                 <span class="status-badge <?= $isActive ? 'status-active' : 'status-pending' ?>"><?= e($m['status']) ?></span>
 

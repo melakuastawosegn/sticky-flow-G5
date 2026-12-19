@@ -1,93 +1,143 @@
-/**
- * StickyFlow Team Directory & Custom Sub-Team UI Helper (WP-04 / Member 4)
- * Pure DOM helpers for Single/Batch toggle, role-chip fill, sub-team template presets,
- * roster live search, and join link copy.
- */
+// StickyFlow Team Directory & Sub-Team UI Helpers
 
-const InvitesView = {
-  setMode(mode) {
-    const isBatch = mode === 'batch';
-    const actionInput = document.getElementById('inviteFormAction');
-    const singleBox = document.getElementById('inviteSingleFields');
-    const batchBox = document.getElementById('inviteBatchFields');
-    const btnSingle = document.getElementById('modeBtnSingle');
-    const btnBatch = document.getElementById('modeBtnBatch');
-    const devName = document.getElementById('invDevName');
-    const devEmail = document.getElementById('invDevEmail');
-    const batchEmails = document.getElementById('invBatchEmails');
+function setInviteMode(mode) {
+  var isBatch = mode === 'batch';
+  var actionInput = document.getElementById('inviteFormAction');
+  var singleBox = document.getElementById('inviteSingleFields');
+  var batchBox = document.getElementById('inviteBatchFields');
+  var btnSingle = document.getElementById('modeBtnSingle');
+  var btnBatch = document.getElementById('modeBtnBatch');
+  var devName = document.getElementById('invDevName');
+  var devEmail = document.getElementById('invDevEmail');
+  var batchEmails = document.getElementById('invBatchEmails');
 
-    if (actionInput) actionInput.value = isBatch ? 'invite_batch' : 'invite_single';
-    if (singleBox) singleBox.style.display = isBatch ? 'none' : 'flex';
-    if (batchBox) batchBox.style.display = isBatch ? 'block' : 'none';
-    if (btnSingle) btnSingle.classList.toggle('active', !isBatch);
-    if (btnBatch) btnBatch.classList.toggle('active', isBatch);
+  if (actionInput) {
+    actionInput.value = isBatch ? 'invite_batch' : 'invite_single';
+  }
+  if (singleBox) {
+    singleBox.style.display = isBatch ? 'none' : 'flex';
+  }
+  if (batchBox) {
+    batchBox.style.display = isBatch ? 'block' : 'none';
+  }
+  if (btnSingle) {
+    btnSingle.classList.toggle('active', !isBatch);
+  }
+  if (btnBatch) {
+    btnBatch.classList.toggle('active', isBatch);
+  }
+  if (devName) {
+    devName.required = !isBatch;
+  }
+  if (devEmail) {
+    devEmail.required = !isBatch;
+  }
+  if (batchEmails) {
+    batchEmails.required = isBatch;
+  }
+}
 
-    if (devName) devName.required = !isBatch;
-    if (devEmail) devEmail.required = !isBatch;
-    if (batchEmails) batchEmails.required = isBatch;
-  },
-
-  setRole(roleTitle, btnEl = null) {
-    const roleInput = document.getElementById('invDevRole');
-    if (roleInput) roleInput.value = roleTitle;
-    document.querySelectorAll('.role-chip-btn').forEach((chip) => {
-      chip.classList.toggle('selected', chip === btnEl || chip.innerText.includes(roleTitle));
-    });
-  },
-
-  fillSubTeamTemplate(name, desc, color) {
-    const nameInput = document.getElementById('newSubTeamName');
-    const descInput = document.getElementById('newSubTeamDesc');
-    const colorInput = document.getElementById('newSubTeamColor');
-    if (nameInput) {
-      nameInput.value = name;
-      nameInput.focus();
+function setInviteRole(roleTitle, btnEl) {
+  var roleInput = document.getElementById('invDevRole');
+  if (roleInput) {
+    roleInput.value = roleTitle;
+  }
+  var chips = document.querySelectorAll('.role-chip-btn');
+  for (var i = 0; i < chips.length; i++) {
+    var chip = chips[i];
+    if (chip.classList.contains('subteam-template-chip')) {
+      continue;
     }
-    if (descInput && desc) {
-      descInput.value = desc;
+    var selected = (chip === btnEl) || (chip.innerText.indexOf(roleTitle) !== -1);
+    chip.classList.toggle('selected', selected);
+  }
+}
+
+function fillSubTeamTemplate(name, desc, color) {
+  var nameInput = document.getElementById('newSubTeamName');
+  var descInput = document.getElementById('newSubTeamDesc');
+  var colorInput = document.getElementById('newSubTeamColor');
+
+  if (nameInput) {
+    nameInput.value = name;
+    nameInput.focus();
+  }
+  if (descInput && desc) {
+    descInput.value = desc;
+  }
+  if (colorInput && color) {
+    colorInput.value = color;
+  }
+
+  var templateChips = document.querySelectorAll('.subteam-template-chip');
+  for (var i = 0; i < templateChips.length; i++) {
+    var chip = templateChips[i];
+    chip.classList.toggle('selected', chip.dataset.template === name);
+  }
+}
+
+function filterTeamRoster() {
+  var searchEl = document.getElementById('teamSearchInput');
+  var subFilterEl = document.getElementById('teamSubTeamFilter');
+  var query = searchEl ? searchEl.value.trim().toLowerCase() : '';
+  var subFilter = subFilterEl ? subFilterEl.value : 'all';
+
+  var rows = document.querySelectorAll('.roster-item');
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    var text = row.dataset.search || '';
+    var rowSub = row.dataset.subteam || 'general';
+    var matchesText = (query === '') || (text.indexOf(query) !== -1);
+    var matchesSub = (subFilter === 'all') || (rowSub === subFilter);
+    row.style.display = (matchesText && matchesSub) ? 'flex' : 'none';
+  }
+}
+
+function copyJoinLink() {
+  var input = document.getElementById('shareJoinLinkInput');
+  var btn = document.getElementById('copyJoinLinkBtn');
+  var btnText = document.getElementById('copyLinkBtnText');
+  if (!input) {
+    return;
+  }
+
+  function markCopied() {
+    if (btn) {
+      btn.classList.add('copied');
     }
-    if (colorInput && color) {
-      colorInput.value = color;
+    if (btnText) {
+      btnText.innerText = 'Copied!';
     }
-    document.querySelectorAll('.subteam-template-chip').forEach((chip) => {
-      chip.classList.toggle('selected', chip.dataset.template === name);
-    });
-  },
+    if (window.StickyTheme) {
+      window.StickyTheme.showToast('Join link copied to clipboard');
+    }
+    setTimeout(function () {
+      if (btn) {
+        btn.classList.remove('copied');
+      }
+      if (btnText) {
+        btnText.innerText = 'Copy Link';
+      }
+    }, 2000);
+  }
 
-  filterRoster() {
-    const q = (document.getElementById('teamSearchInput')?.value || '').trim().toLowerCase();
-    const subFilter = document.getElementById('teamSubTeamFilter')?.value || 'all';
-    document.querySelectorAll('.roster-item').forEach((row) => {
-      const text = row.dataset.search || '';
-      const rowSub = row.dataset.subteam || 'general';
-      const matchesText = !q || text.includes(q);
-      const matchesSub = subFilter === 'all' || rowSub === subFilter;
-      row.style.display = (matchesText && matchesSub) ? 'flex' : 'none';
-    });
-  },
-
-  copyJoinLink() {
-    const input = document.getElementById('shareJoinLinkInput');
-    const btn = document.getElementById('copyJoinLinkBtn');
-    const btnText = document.getElementById('copyLinkBtnText');
-    if (!input) return;
-
-    const markCopied = () => {
-      if (btn) btn.classList.add('copied');
-      if (btnText) btnText.innerText = 'Copied!';
-      window.StickyTheme?.showToast('Join link copied to clipboard');
-      setTimeout(() => {
-        if (btn) btn.classList.remove('copied');
-        if (btnText) btnText.innerText = 'Copy Link';
-      }, 2000);
-    };
-
-    navigator.clipboard?.writeText(input.value).then(markCopied).catch(() => {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(input.value).then(markCopied, function () {
       input.select();
-      document.execCommand?.('copy');
+      document.execCommand('copy');
       markCopied();
     });
+  } else {
+    input.select();
+    document.execCommand('copy');
+    markCopied();
   }
-};
+}
 
-window.InvitesView = InvitesView;
+window.InvitesView = {
+  setMode: setInviteMode,
+  setRole: setInviteRole,
+  fillSubTeamTemplate: fillSubTeamTemplate,
+  filterRoster: filterTeamRoster,
+  copyJoinLink: copyJoinLink
+};

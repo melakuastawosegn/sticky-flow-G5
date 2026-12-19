@@ -7,7 +7,7 @@
 
 require_once __DIR__ . '/config/database.php';
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $user = requireAuth();
 $userId = (int)$user['id'];
 $userEmail = $user['email'];

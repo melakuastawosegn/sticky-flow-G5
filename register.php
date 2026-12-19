@@ -12,7 +12,7 @@ if (getAuthUser()) {
     redirect($joinId > 0 ? "invitation_review.php?join={$joinId}" : 'dashboard.php');
 }
 
-$pdo = Database::getConnection();
+$pdo = getDbConnection();
 $errorMsg = '';
 $nameVal = trim($_POST['name'] ?? '');
 $emailVal = trim($_POST['email'] ?? '');
