@@ -19,7 +19,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'create_project') {
         $title = trim($_POST['title'] ?? '');
         $description = trim($_POST['description'] ?? '');
-        $dueDate = !empty($_POST['due_date']) ? $_POST['due_date'] : null;
+        $dueDate = null;
+        if (!empty($_POST['due_date'])) {
+            $dueDate = $_POST['due_date'];
+        }
 
         if (empty($title)) {
             http_response_code(400);
@@ -146,6 +149,18 @@ include __DIR__ . '/includes/header.php';
 
   <section class="project-grid" id="dashboardProjectsGrid" aria-label="Projects">
     <?php if ($welcomeBoard): ?>
+      <?php
+        $wbMembers = (int)($welcomeBoard['member_count'] ?? 1);
+        $wbMembersLabel = 'members';
+        if ($wbMembers === 1) {
+            $wbMembersLabel = 'member';
+        }
+        $wbTasks = (int)($welcomeBoard['task_count'] ?? 0);
+        $wbTasksLabel = 'tasks';
+        if ($wbTasks === 1) {
+            $wbTasksLabel = 'task';
+        }
+      ?>
       <a href="board.php?project_id=<?= (int)$welcomeBoard['id'] ?>" class="project-card welcome-project-card" id="open-welcome-board">
         <div class="project-card-visual">
           <span class="mini-note mini-note-yellow"></span>
@@ -155,8 +170,8 @@ include __DIR__ . '/includes/header.php';
         <div class="project-card-content">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span class="project-card-kicker">Get started</span>
-            <span class="project-team-chip" title="Team members"><?= (int)($welcomeBoard['member_count'] ?? 1) ?> <?= (int)($welcomeBoard['member_count'] ?? 1) === 1 ? 'member' : 'members' ?></span>
-            <span class="project-task-count"><?= (int)($welcomeBoard['task_count'] ?? 0) ?> <?= (int)($welcomeBoard['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
+            <span class="project-team-chip" title="Team members"><?= $wbMembers ?> <?= $wbMembersLabel ?></span>
+            <span class="project-task-count"><?= $wbTasks ?> <?= $wbTasksLabel ?></span>
           </div>
           <h3><?= e($welcomeBoard['title']) ?></h3>
           <p><?= e($welcomeBoard['description'] ?: 'Open a pre-populated board and see how StickyFlow works.') ?></p>
@@ -172,6 +187,20 @@ include __DIR__ . '/includes/header.php';
       $pid = (int)$p['id'];
       $isPmOwner = (int)$p['manager_id'] === $userId;
       $projCtx = $userRoleBadges[$pid] ?? ['tier' => 'member', 'badge' => 'Member'];
+      $pMembers = (int)($p['member_count'] ?? 1);
+      $pMembersLabel = 'members';
+      if ($pMembers === 1) {
+          $pMembersLabel = 'member';
+      }
+      $pTasks = (int)($p['task_count'] ?? 0);
+      $pTasksLabel = 'tasks';
+      if ($pTasks === 1) {
+          $pTasksLabel = 'task';
+      }
+      $pDueText = 'Flexible';
+      if (!empty($p['due_date'])) {
+          $pDueText = date('M j, Y', strtotime($p['due_date']));
+      }
     ?>
       <div class="saved-project-card-wrap">
         <a href="board.php?project_id=<?= $pid ?>" class="project-card saved-project-card">
@@ -179,8 +208,8 @@ include __DIR__ . '/includes/header.php';
             <span class="project-accent project-accent-<?= $idx % 4 ?>"></span>
             <div class="saved-project-badges">
               <span class="role-tier-pill tier-<?= e($projCtx['tier']) ?>"><?= e($projCtx['badge']) ?></span>
-              <span class="project-team-chip" title="Team members"><?= (int)($p['member_count'] ?? 1) ?> <?= (int)($p['member_count'] ?? 1) === 1 ? 'member' : 'members' ?></span>
-              <span class="project-task-count"><?= (int)($p['task_count'] ?? 0) ?> <?= (int)($p['task_count'] ?? 0) === 1 ? 'task' : 'tasks' ?></span>
+              <span class="project-team-chip" title="Team members"><?= $pMembers ?> <?= $pMembersLabel ?></span>
+              <span class="project-task-count"><?= $pTasks ?> <?= $pTasksLabel ?></span>
             </div>
           </div>
           <h3><?= e($p['title']) ?></h3>
@@ -198,7 +227,7 @@ include __DIR__ . '/includes/header.php';
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
               <span>
                 <small>Due date</small>
-                <?= e(!empty($p['due_date']) ? date('M j, Y', strtotime($p['due_date'])) : 'Flexible') ?>
+                <?= e($pDueText) ?>
               </span>
             </span>
           </div>

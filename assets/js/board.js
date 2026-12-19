@@ -4,11 +4,25 @@ var currentDraggedTaskId = null;
 var modalSubtasks = [];
 
 function escapeCardHtml(str) {
-  return String(str === null || str === undefined ? '' : str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  var text = '';
+  if (str !== null && str !== undefined) {
+    text = String(str);
+  }
+  text = text.replace(/&/g, '&amp;');
+  text = text.replace(/</g, '&lt;');
+  text = text.replace(/>/g, '&gt;');
+  text = text.replace(/"/g, '&quot;');
+  return text;
+}
+
+function findCardByTaskId(taskId) {
+  var cards = document.querySelectorAll('.sticky-card');
+  for (var i = 0; i < cards.length; i++) {
+    if (String(cards[i].dataset.taskId) === String(taskId)) {
+      return cards[i];
+    }
+  }
+  return null;
 }
 
 function filterBoardTasks() {
@@ -16,11 +30,22 @@ function filterBoardTasks() {
   var clearBtn = document.getElementById('clearSearchBtn');
   var prioritySelect = document.getElementById('boardPrioritySelect');
 
-  var query = searchInput ? searchInput.value.trim().toLowerCase() : '';
-  var priority = prioritySelect ? prioritySelect.value : 'all';
+  var query = '';
+  if (searchInput) {
+    query = searchInput.value.trim().toLowerCase();
+  }
+
+  var priority = 'all';
+  if (prioritySelect) {
+    priority = prioritySelect.value;
+  }
 
   if (clearBtn) {
-    clearBtn.style.display = query ? 'inline-flex' : 'none';
+    if (query !== '') {
+      clearBtn.style.display = 'inline-flex';
+    } else {
+      clearBtn.style.display = 'none';
+    }
   }
 
   var columns = document.querySelectorAll('.kanban-column');
@@ -100,13 +125,16 @@ function handleColumnDrop(e, targetColumnId) {
   e.preventDefault();
   e.currentTarget.classList.remove('drag-over');
 
-  var taskId = currentDraggedTaskId || e.dataTransfer.getData('text/plain');
+  var taskId = currentDraggedTaskId;
+  if (!taskId && e.dataTransfer) {
+    taskId = e.dataTransfer.getData('text/plain');
+  }
   currentDraggedTaskId = null;
   if (!taskId) {
     return;
   }
 
-  var card = document.querySelector('.sticky-card[data-task-id="' + taskId + '"]');
+  var card = findCardByTaskId(taskId);
   if (card && card.dataset.lockedForUser === '1') {
     var owner = card.dataset.lockedOwner || 'the assignee';
     if (window.StickyTheme) {
@@ -115,7 +143,14 @@ function handleColumnDrop(e, targetColumnId) {
     return;
   }
 
-  var parentCol = card ? card.closest('.kanban-column') : null;
+  var parentCol = null;
+  if (card && card.parentElement) {
+    var node = card.parentElement;
+    while (node && !node.classList.contains('kanban-column')) {
+      node = node.parentElement;
+    }
+    parentCol = node;
+  }
   if (parentCol && Number(parentCol.dataset.columnId) === Number(targetColumnId)) {
     return;
   }
@@ -139,7 +174,7 @@ function openAddColumnModal() {
 }
 
 function setCardColorRadio(color) {
-  var radios = document.querySelectorAll('input[name="color"]');
+  var radios = document.querySelectorAll('.color-options input');
   var targetColor = color || 'yellow';
   for (var i = 0; i < radios.length; i++) {
     radios[i].checked = (radios[i].value === targetColor);
@@ -162,11 +197,14 @@ function renderSubtasksList() {
   var html = '';
   for (var i = 0; i < modalSubtasks.length; i++) {
     var st = modalSubtasks[i];
-    var checkedAttr = st.done ? 'checked' : '';
+    var checkedAttr = '';
+    if (st.done) {
+      checkedAttr = 'checked';
+    }
     var safeText = escapeCardHtml(st.text);
     html += '<div class="subtask">'
-      + '<label><input type="checkbox" data-sub-idx="' + i + '" ' + checkedAttr + ' /><span>' + safeText + '</span></label>'
-      + '<button type="button" data-remove-idx="' + i + '" aria-label="Remove ' + safeText + '">'
+      + '<label><input type="checkbox" class="subtask-checkbox" data-sub-idx="' + i + '" ' + checkedAttr + ' /><span>' + safeText + '</span></label>'
+      + '<button type="button" class="subtask-remove-btn" data-remove-idx="' + i + '" aria-label="Remove ' + safeText + '">'
       + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>'
       + '</button></div>';
   }
@@ -178,7 +216,7 @@ function renderSubtasksList() {
 
   container.innerHTML = html;
 
-  var checkboxes = container.querySelectorAll('[data-sub-idx]');
+  var checkboxes = container.querySelectorAll('.subtask-checkbox');
   for (var j = 0; j < checkboxes.length; j++) {
     checkboxes[j].addEventListener('change', function () {
       var idx = Number(this.dataset.subIdx);
@@ -190,7 +228,7 @@ function renderSubtasksList() {
     });
   }
 
-  var removeBtns = container.querySelectorAll('[data-remove-idx]');
+  var removeBtns = container.querySelectorAll('.subtask-remove-btn');
   for (var k = 0; k < removeBtns.length; k++) {
     removeBtns[k].addEventListener('click', function () {
       var idx = Number(this.dataset.removeIdx);
@@ -330,17 +368,29 @@ function openEditTaskModal(cardEl) {
   var subSel = document.getElementById('taskFormSubTeam');
   var subFallback = document.getElementById('taskFormSubTeamFallback');
   if (subSel) {
-    var subVal = (task.sub_team_id !== null && task.sub_team_id !== undefined) ? String(task.sub_team_id) : '0';
+    var subVal = '0';
+    if (task.sub_team_id !== null && task.sub_team_id !== undefined) {
+      subVal = String(task.sub_team_id);
+    }
     selectOptionIfPresent(subSel, subVal);
     if (subFallback) {
       subFallback.value = subVal;
     }
-    subSel.disabled = Boolean(task.column_stage === 'in_progress' && task.locked_by_name && task.is_locked_for_user);
+    if (task.column_stage === 'in_progress' && task.locked_by_name && task.is_locked_for_user) {
+      subSel.disabled = true;
+    } else {
+      subSel.disabled = false;
+    }
   }
 
   setCardColorRadio(task.color || 'yellow');
   document.getElementById('taskFormDueDate').value = task.due_date || '';
-  document.getElementById('taskFormEstimatedHours').value = task.estimated_hours !== null && task.estimated_hours !== undefined ? task.estimated_hours : '';
+
+  var estValue = '';
+  if (task.estimated_hours !== null && task.estimated_hours !== undefined) {
+    estValue = task.estimated_hours;
+  }
+  document.getElementById('taskFormEstimatedHours').value = estValue;
   document.getElementById('taskFormTags').value = task.tags || '';
 
   modalSubtasks = [];
@@ -367,11 +417,15 @@ function openEditTaskModal(cardEl) {
       delTrigger.style.display = 'none';
       spacer.style.display = 'inline';
     } else {
-      lockBanner.className = 'task-modal-lock-info field full ' + (task.lock_state === 'warning' ? 'warning' : 'self');
-      var limitText = task.lock_limit_hours ? ('50% WIP limit: ' + task.lock_limit_hours + 'h') : 'No timeout set';
+      var limitText = 'No timeout set';
+      if (task.lock_limit_hours) {
+        limitText = '50% WIP limit: ' + task.lock_limit_hours + 'h';
+      }
       if (task.lock_state === 'warning') {
+        lockBanner.className = 'task-modal-lock-info field full warning';
         lockBanner.innerText = 'Warning: ' + task.elapsed_hours + 'h / ' + task.lock_limit_hours + 'h elapsed! Move to "To do" to reset timer & unlock, or it will force-return in ~' + task.remaining_lock_hours + 'h.';
       } else {
+        lockBanner.className = 'task-modal-lock-info field full self';
         lockBanner.innerText = 'Locked by ' + task.locked_by_name + ' (' + limitText + '). Moving back to "To do" resets the clock and unlocks for the team.';
       }
       colSelect.disabled = false;

@@ -7,7 +7,7 @@
 <section class="auth-showcase">
   <div class="auth-showcase-top">
     <a href="login.php" class="brand">
-      <div class="brand-mark"><span></span><span></span><span></span></div>
+      <div class="brand-mark"><span class="brand-note-1"></span><span class="brand-note-2"></span><span class="brand-note-3"></span></div>
       <div>
         <h1>StickyFlow</h1>
         <p>Ideas into action</p>

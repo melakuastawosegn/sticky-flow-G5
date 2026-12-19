@@ -5,13 +5,22 @@
 header('Content-Type: text/html; charset=utf-8');
 
 $localCfgPath = __DIR__ . '/../config/config.local.php';
-$localCfg = file_exists($localCfgPath) ? (require $localCfgPath) : [];
+$localCfg = [];
+if (file_exists($localCfgPath)) {
+    $localCfg = require $localCfgPath;
+}
 
 $host = $_POST['host'] ?? ($localCfg['DB_HOST'] ?? 'localhost');
 $port = $_POST['port'] ?? ($localCfg['DB_PORT'] ?? '3306');
 $user = $_POST['user'] ?? ($localCfg['DB_USER'] ?? 'root');
 $pass = $_POST['pass'] ?? ($localCfg['DB_PASS'] ?? '');
-$action = $_POST['action'] ?? (php_sapi_name() === 'cli' ? 'install' : '');
+if (isset($_POST['action'])) {
+    $action = $_POST['action'];
+} elseif (php_sapi_name() === 'cli') {
+    $action = 'install';
+} else {
+    $action = '';
+}
 
 $message = '';
 $error = '';

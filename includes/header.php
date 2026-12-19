@@ -48,14 +48,24 @@ if ($currentUser && !$hideTopbar) {
     <?php if ($currentUser): ?>
       <header class="topbar" id="appHeader">
         <a href="dashboard.php" class="brand">
-          <div class="brand-mark"><span></span><span></span><span></span></div>
+          <div class="brand-mark"><span class="brand-note-1"></span><span class="brand-note-2"></span><span class="brand-note-3"></span></div>
           <div>
             <h1>StickyFlow</h1>
             <p>Ideas into action</p>
           </div>
         </a>
 
-        <div class="top-actions <?= $activePage === 'dashboard' ? 'dashboard-actions' : '' ?>" id="topActionsContainer">
+        <?php
+          $topActionsClass = 'top-actions';
+          if ($activePage === 'dashboard') {
+              $topActionsClass = 'top-actions dashboard-actions';
+          }
+          $bellBtnClass = 'bell-button';
+          if ($notifData['unread_count'] > 0) {
+              $bellBtnClass = 'bell-button bell-ringing';
+          }
+        ?>
+        <div class="<?= $topActionsClass ?>" id="topActionsContainer">
           <?php if (in_array($activePage, ['board', 'team', 'review', 'analytics'], true)): ?>
             <a href="dashboard.php" class="button ghost back-projects-button" id="backToDashBtn">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
@@ -76,7 +86,7 @@ if ($currentUser && !$hideTopbar) {
 
           <!-- Notification Bell Dropdown -->
           <div style="position: relative;">
-            <button type="button" class="bell-button <?= $notifData['unread_count'] > 0 ? 'bell-ringing' : '' ?>" id="bellBtn" title="Notifications" aria-label="Notifications">
+            <button type="button" class="<?= $bellBtnClass ?>" id="bellBtn" title="Notifications" aria-label="Notifications">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" />
               </svg>
@@ -94,7 +104,10 @@ if ($currentUser && !$hideTopbar) {
                 <?php
                   $invList = $notifData['invitations'];
                   foreach ($invList as $inv):
-                    $invTs = !empty($inv['created_at']) ? date('M j, g:i a', strtotime($inv['created_at'])) : 'Just now';
+                    $invTs = 'Just now';
+                    if (!empty($inv['created_at'])) {
+                        $invTs = date('M j, g:i a', strtotime($inv['created_at']));
+                    }
                     $invSender = $inv['sender_name'] ?: $inv['manager_name'];
                 ?>
                   <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;">
@@ -118,7 +131,10 @@ if ($currentUser && !$hideTopbar) {
                 <?php endforeach; ?>
 
                 <?php foreach ($notifData['notifications'] as $n):
-                  $notifTs = !empty($n['created_at']) ? date('M j, g:i a', strtotime($n['created_at'])) : 'Just now';
+                  $notifTs = 'Just now';
+                  if (!empty($n['created_at'])) {
+                      $notifTs = date('M j, g:i a', strtotime($n['created_at']));
+                  }
                   $isInvNotif = stripos($n['title'] ?? '', 'Invitation') !== false;
                 ?>
                   <div class="notif-card-item">

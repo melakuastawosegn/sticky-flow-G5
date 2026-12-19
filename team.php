@@ -36,7 +36,10 @@ function syncMemberAccessRoleFromLeadership(PDO $pdo, int $projectId, int $manag
     $stmtCnt = $pdo->prepare("SELECT COUNT(*) FROM `sub_teams` WHERE `project_id` = ? AND `leader_user_id` = ?");
     $stmtCnt->execute([$projectId, $targetUserId]);
     $leadsCount = (int)$stmtCnt->fetchColumn();
-    $newRole = $leadsCount > 0 ? 'leader' : 'member';
+    $newRole = 'member';
+    if ($leadsCount > 0) {
+        $newRole = 'leader';
+    }
     $pdo->prepare("UPDATE `project_members` SET `access_role` = ? WHERE `project_id` = ? AND `user_id` = ? AND `access_role` != 'pm'")
         ->execute([$newRole, $projectId, $targetUserId]);
 }
@@ -67,7 +70,10 @@ function dispatchInvitationRecord(
     $stmtUser->execute([$email]);
     $targetUserId = $stmtUser->fetchColumn();
 
-    $accessRole = ($invitedAccessRole === 'leader' && $subTeamId !== null) ? 'leader' : 'member';
+    $accessRole = 'member';
+    if ($invitedAccessRole === 'leader' && $subTeamId !== null) {
+        $accessRole = 'leader';
+    }
 
     $pdo->prepare("
         INSERT INTO `project_members` (`project_id`, `user_id`, `sub_team_id`, `name`, `email`, `role`, `access_role`, `status`, `avatar_color`)
@@ -75,6 +81,10 @@ function dispatchInvitationRecord(
     ")->execute([(int)$project['id'], $targetUserId ?: null, $subTeamId, $name, $email, $role, $accessRole, $color]);
 
     $fallbackNote = 'You have been invited to join ' . $subTeamName . ' on ' . $project['title'] . '.';
+    $finalNote = $fallbackNote;
+    if ($note !== '') {
+        $finalNote = $note;
+    }
     $pdo->prepare("
         INSERT INTO `project_invitations` (`project_id`, `sub_team_id`, `sender_id`, `sender_name`, `recipient_email`, `role`, `invited_access_role`, `duration`, `sprints`, `start_date`, `due_date`, `note`, `status`)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURDATE(), ?, ?, 'pending')
@@ -89,12 +99,17 @@ function dispatchInvitationRecord(
         $project['duration'] ?? '3 Months',
         $project['sprints'] ?? '6 Bi-weekly Sprints',
         $project['due_date'] ?? null,
-        $note !== '' ? $note : $fallbackNote,
+        $finalNote,
     ]);
 
     if ($targetUserId) {
-        $roleSummary = ($accessRole === 'leader') ? "{$role} • {$subTeamName} Leader" : "{$role} • {$subTeamName}";
-        $leaderTag = ($accessRole === 'leader') ? ' [Sub-Team Leader]' : '';
+        if ($accessRole === 'leader') {
+            $roleSummary = "{$role} • {$subTeamName} Leader";
+            $leaderTag = ' [Sub-Team Leader]';
+        } else {
+            $roleSummary = "{$role} • {$subTeamName}";
+            $leaderTag = '';
+        }
         $pdo->prepare("
             INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
             VALUES (?, ?, ?, 'Project Invitation', ?, ?, 0)
@@ -123,7 +138,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $name = trim($_POST['subteam_name'] ?? '');
         $description = trim($_POST['subteam_desc'] ?? '');
         $allowedColors = ['#235c47', '#5795d6', '#5ca980', '#a575ca', '#eeaf48', '#d9534f'];
-        $color = in_array($_POST['subteam_color'] ?? '', $allowedColors, true) ? $_POST['subteam_color'] : '#235c47';
+        $color = '#235c47';
+        if (in_array($_POST['subteam_color'] ?? '', $allowedColors, true)) {
+            $color = $_POST['subteam_color'];
+        }
         $leaderMemberId = (int)($_POST['leader_member_id'] ?? 0);
 
         if ($name === '') {
@@ -147,12 +165,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         try {
+            $descValue = null;
+            if ($description !== '') {
+                $descValue = $description;
+            }
             $stmtIns = $pdo->prepare("INSERT INTO `sub_teams` (`project_id`, `name`, `description`, `color`, `leader_user_id`, `leader_name`) VALUES (?, ?, ?, ?, ?, ?)");
-            $stmtIns->execute([$projectId, $name, $description !== '' ? $description : null, $color, $leaderUserId, $leaderName]);
+            $stmtIns->execute([$projectId, $name, $descValue, $color, $leaderUserId, $leaderName]);
             $newSubTeamId = (int)$pdo->lastInsertId();
 
             if ($leaderMemRow) {
-                $newRole = ((int)$leaderMemRow['user_id'] === (int)$project['manager_id']) ? 'pm' : 'leader';
+                $newRole = 'leader';
+                if ((int)$leaderMemRow['user_id'] === (int)$project['manager_id']) {
+                    $newRole = 'pm';
+                }
                 $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = ? WHERE `id` = ?")
                     ->execute([$newSubTeamId, $newRole, (int)$leaderMemRow['id']]);
                 if ($leaderUserId !== $userId) {
@@ -160,9 +185,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            $detail = "Created custom sub-team \"{$name}\"" . ($leaderName ? " led by {$leaderName}" : '');
+            if ($leaderName) {
+                $detail = "Created custom sub-team \"{$name}\" led by {$leaderName}";
+                $flashMsg = "Custom sub-team \"{$name}\" created with {$leaderName} as Leader.";
+            } else {
+                $detail = "Created custom sub-team \"{$name}\"";
+                $flashMsg = "Custom sub-team \"{$name}\" created.";
+            }
             logActivity($pdo, $projectId, $user['name'], 'subteam_created', $detail);
-            setFlash("Custom sub-team \"{$name}\" created" . ($leaderName ? " with {$leaderName} as Leader." : '.'), 'success');
+            setFlash($flashMsg, 'success');
         } catch (PDOException $ex) {
             if ((string)$ex->getCode() === '23000') {
                 setFlash("A sub-team named \"{$name}\" already exists on this board.", 'error');
@@ -184,7 +215,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect($teamRedirect);
         }
 
-        $oldLeaderUserId = $targetSt['leader_user_id'] !== null ? (int)$targetSt['leader_user_id'] : 0;
+        $oldLeaderUserId = 0;
+        if ($targetSt['leader_user_id'] !== null) {
+            $oldLeaderUserId = (int)$targetSt['leader_user_id'];
+        }
 
         if ($leaderMemberId <= 0) {
             $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = NULL, `leader_name` = NULL WHERE `id` = ?")->execute([$subTeamId]);
@@ -208,7 +242,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->prepare("UPDATE `sub_teams` SET `leader_user_id` = ?, `leader_name` = ? WHERE `id` = ?")
             ->execute([$newLeaderUserId, $memRow['name'], $subTeamId]);
 
-        $newRole = ($newLeaderUserId === (int)$project['manager_id']) ? 'pm' : 'leader';
+        $newRole = 'leader';
+        if ($newLeaderUserId === (int)$project['manager_id']) {
+            $newRole = 'pm';
+        }
         $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = COALESCE(`sub_team_id`, ?), `access_role` = ? WHERE `id` = ?")
             ->execute([$subTeamId, $newRole, (int)$memRow['id']]);
         if (empty($memRow['sub_team_id'])) {
@@ -234,7 +271,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmtSt->execute([$subTeamId, $projectId]);
         $targetSt = $stmtSt->fetch();
         if ($targetSt) {
-            $oldLeaderId = $targetSt['leader_user_id'] !== null ? (int)$targetSt['leader_user_id'] : 0;
+            $oldLeaderId = 0;
+            if ($targetSt['leader_user_id'] !== null) {
+                $oldLeaderId = (int)$targetSt['leader_user_id'];
+            }
             $pdo->prepare("DELETE FROM `sub_teams` WHERE `id` = ? AND `project_id` = ?")->execute([$subTeamId, $projectId]);
             if ($oldLeaderId > 0) {
                 syncMemberAccessRoleFromLeadership($pdo, $projectId, (int)$project['manager_id'], $oldLeaderId);
@@ -248,7 +288,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'assign_member_subteam') {
         $memberId = (int)($_POST['member_id'] ?? 0);
         $targetSubTeamId = (int)($_POST['sub_team_id'] ?? 0);
-        $targetTier = ($_POST['access_role'] ?? 'member') === 'leader' ? 'leader' : 'member';
+        $targetTier = 'member';
+        if (($_POST['access_role'] ?? 'member') === 'leader') {
+            $targetTier = 'leader';
+        }
 
         $stmtMemRow = $pdo->prepare("SELECT * FROM `project_members` WHERE `id` = ? AND `project_id` = ? LIMIT 1");
         $stmtMemRow->execute([$memberId, $projectId]);
@@ -262,8 +305,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setFlash('Invalid sub-team selected.', 'error');
             redirect($teamRedirect);
         }
-        $subTeamVal = $targetSubTeamId > 0 ? $targetSubTeamId : null;
-        $memUserId = $memRow['user_id'] !== null ? (int)$memRow['user_id'] : 0;
+        $subTeamVal = null;
+        if ($targetSubTeamId > 0) {
+            $subTeamVal = $targetSubTeamId;
+        }
+        $memUserId = 0;
+        if ($memRow['user_id'] !== null) {
+            $memUserId = (int)$memRow['user_id'];
+        }
 
         if ($targetTier === 'leader' && ($subTeamVal === null || $memUserId <= 0 || $memRow['status'] !== 'active')) {
             setFlash('To assign a Sub-Team Leader, select a sub-team for an active registered member.', 'error');
@@ -294,7 +343,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $pdo->prepare("UPDATE `project_members` SET `sub_team_id` = ?, `access_role` = 'member' WHERE `id` = ?")
                 ->execute([$subTeamVal, $memberId]);
-            $stName = $subTeamVal ? $subTeamsById[$subTeamVal]['name'] : 'General / Shared';
+            $stName = 'General / Shared';
+            if ($subTeamVal) {
+                $stName = $subTeamsById[$subTeamVal]['name'];
+            }
             setFlash("{$memRow['name']} assigned to {$stName} (Member).", 'success');
         }
         redirect($teamRedirect);
@@ -329,7 +381,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmtMemCheck = $pdo->prepare("SELECT `sub_team_id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?) LIMIT 1");
                 $stmtMemCheck->execute([$projectId, $email]);
                 $invRowSubTeam = $stmtMemCheck->fetchColumn();
-                $invSubId = $invRowSubTeam ? (int)$invRowSubTeam : null;
+                $invSubId = null;
+                if ($invRowSubTeam) {
+                    $invSubId = (int)$invRowSubTeam;
+                }
                 if (!$isPm && ($invSubId === null || !in_array($invSubId, $ledSubTeamIds, true))) {
                     denyAccess('403 Forbidden • Sub-Team Invite Scope Denied', 'Sub-Team Leaders may only resend invites belonging to their own sub-team.', 403, $teamRedirect, 'Back to Team');
                 }
@@ -341,8 +396,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $targetSubIdRaw = (int)($_POST['sub_team_id'] ?? 0);
-        $targetSubId = $targetSubIdRaw > 0 ? $targetSubIdRaw : null;
-        $requestedTier = ($_POST['invited_access_role'] ?? 'member') === 'leader' ? 'leader' : 'member';
+        $targetSubId = null;
+        if ($targetSubIdRaw > 0) {
+            $targetSubId = $targetSubIdRaw;
+        }
+        $requestedTier = 'member';
+        if (($_POST['invited_access_role'] ?? 'member') === 'leader') {
+            $requestedTier = 'leader';
+        }
 
         if (!$isPm) {
             if ($targetSubId === null || !in_array($targetSubId, $ledSubTeamIds, true)) {
@@ -356,7 +417,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect($teamRedirect);
         }
 
-        $targetSubName = ($targetSubId !== null && isset($subTeamsById[$targetSubId])) ? $subTeamsById[$targetSubId]['name'] : 'General';
+        $targetSubName = 'General';
+        if ($targetSubId !== null && isset($subTeamsById[$targetSubId])) {
+            $targetSubName = $subTeamsById[$targetSubId]['name'];
+        }
         if ($requestedTier === 'leader' && $targetSubId === null) {
             $requestedTier = 'member';
         }
@@ -514,7 +578,13 @@ include __DIR__ . '/includes/header.php';
         <p>Create custom sub-teams, appoint Sub-Team Leaders, and manage track-scoped board access.</p>
       </div>
 
-      <div class="pm-status-banner <?= ($isPm || $isLeader) ? 'is-pm' : '' ?>">
+      <?php
+        $bannerClass = 'pm-status-banner';
+        if ($isPm || $isLeader) {
+            $bannerClass = 'pm-status-banner is-pm';
+        }
+      ?>
+      <div class="<?= $bannerClass ?>">
         <div class="pm-icon-wrap">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
@@ -623,7 +693,12 @@ include __DIR__ . '/includes/header.php';
           $isMyLed = in_array($stId, $ledSubTeamIds, true);
           $isMyAssigned = ($roleCtx['assigned_sub_team_id'] === $stId);
           $trackCls = getTrackColorClass($st['color'] ?? '');
-          $cardHighlight = $isMyLed ? 'subteam-mine-lead' : ($isMyAssigned ? 'subteam-mine' : '');
+          $cardHighlight = '';
+          if ($isMyLed) {
+              $cardHighlight = 'subteam-mine-lead';
+          } elseif ($isMyAssigned) {
+              $cardHighlight = 'subteam-mine';
+          }
         ?>
           <div class="subteam-card <?= e($trackCls) ?> <?= e($cardHighlight) ?>">
             <div class="subteam-card-head">
@@ -655,8 +730,13 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="sub_team_id" value="<?= $stId ?>">
                   <select name="leader_member_id" aria-label="Select Leader for <?= e($st['name']) ?>">
                     <option value="0">&mdash; No Leader &mdash;</option>
-                    <?php foreach ($eligibleLeaders as $el): ?>
-                      <option value="<?= (int)$el['id'] ?>" <?= ((int)$el['user_id'] === (int)($st['leader_user_id'] ?? 0)) ? 'selected' : '' ?>>
+                    <?php foreach ($eligibleLeaders as $el):
+                      $selectedAttr = '';
+                      if ((int)$el['user_id'] === (int)($st['leader_user_id'] ?? 0)) {
+                          $selectedAttr = 'selected';
+                      }
+                    ?>
+                      <option value="<?= (int)$el['id'] ?>" <?= $selectedAttr ?>>
                         <?= e($el['name']) ?>
                       </option>
                     <?php endforeach; ?>
@@ -677,7 +757,12 @@ include __DIR__ . '/includes/header.php';
       </div>
     <?php else: ?>
       <div class="roster-empty" style="margin-top:12px;">
-        No custom sub-teams configured yet. <?= $isPm ? 'Use the creator above to define tracks like Frontend, Backend, or Authentication.' : 'The PM can create custom sub-teams here.' ?>
+        No custom sub-teams configured yet.
+        <?php if ($isPm): ?>
+          Use the creator above to define tracks like Frontend, Backend, or Authentication.
+        <?php else: ?>
+          The PM can create custom sub-teams here.
+        <?php endif; ?>
       </div>
     <?php endif; ?>
   </section>
@@ -722,7 +807,13 @@ include __DIR__ . '/includes/header.php';
             </label>
           </div>
 
-          <div style="display:grid; grid-template-columns:<?= $isPm ? '1fr 1fr' : '1fr' ?>; gap:10px;">
+          <?php
+            $inviteGridCols = '1fr';
+            if ($isPm) {
+                $inviteGridCols = '1fr 1fr';
+            }
+          ?>
+          <div style="display:grid; grid-template-columns:<?= $inviteGridCols ?>; gap:10px;">
             <label class="field">
               <span>Target Sub-Team</span>
               <select name="sub_team_id" id="invSubTeamSelect">
@@ -758,8 +849,13 @@ include __DIR__ . '/includes/header.php';
             <div class="role-chips-box">
               <span class="role-chips-label">Quick Roles:</span>
               <div class="role-chips-list">
-                <?php foreach (['Frontend Engineer', 'Backend Engineer', 'Auth Engineer', 'UI/UX Designer', 'QA Engineer'] as $rChip): ?>
-                  <button type="button" class="role-chip-btn <?= $rChip === 'Frontend Engineer' ? 'selected' : '' ?>" onclick="InvitesView.setRole('<?= e($rChip) ?>', this)">+ <?= e($rChip) ?></button>
+                <?php foreach (['Frontend Engineer', 'Backend Engineer', 'Auth Engineer', 'UI/UX Designer', 'QA Engineer'] as $rChip):
+                  $chipClass = 'role-chip-btn';
+                  if ($rChip === 'Frontend Engineer') {
+                      $chipClass = 'role-chip-btn selected';
+                  }
+                ?>
+                  <button type="button" class="<?= $chipClass ?>" onclick="InvitesView.setRole('<?= e($rChip) ?>', this)">+ <?= e($rChip) ?></button>
                 <?php endforeach; ?>
               </div>
             </div>
@@ -820,9 +916,21 @@ include __DIR__ . '/includes/header.php';
           </select>
 
           <div class="roster-filters">
-            <a href="team.php?project_id=<?= $projectId ?>&status=all" class="roster-filter-btn <?= $statusFilter === 'all' ? 'active' : '' ?>">All</a>
-            <a href="team.php?project_id=<?= $projectId ?>&status=active" class="roster-filter-btn <?= $statusFilter === 'active' ? 'active' : '' ?>">Active</a>
-            <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="roster-filter-btn <?= $statusFilter === 'pending' ? 'active' : '' ?>">Pending</a>
+            <?php
+              $allFilterClass = 'roster-filter-btn';
+              $activeFilterClass = 'roster-filter-btn';
+              $pendingFilterClass = 'roster-filter-btn';
+              if ($statusFilter === 'all') {
+                  $allFilterClass = 'roster-filter-btn active';
+              } elseif ($statusFilter === 'active') {
+                  $activeFilterClass = 'roster-filter-btn active';
+              } elseif ($statusFilter === 'pending') {
+                  $pendingFilterClass = 'roster-filter-btn active';
+              }
+            ?>
+            <a href="team.php?project_id=<?= $projectId ?>&status=all" class="<?= $allFilterClass ?>">All</a>
+            <a href="team.php?project_id=<?= $projectId ?>&status=active" class="<?= $activeFilterClass ?>">Active</a>
+            <a href="team.php?project_id=<?= $projectId ?>&status=pending" class="<?= $pendingFilterClass ?>">Pending</a>
           </div>
         </div>
       </div>
@@ -832,9 +940,15 @@ include __DIR__ . '/includes/header.php';
           <?php foreach ($members as $m):
             $isActive = ($m['status'] === 'active');
             $roleCls = resolveRoleBadgeClass($m['role']);
-            $mSubId = !empty($m['sub_team_id']) ? (int)$m['sub_team_id'] : null;
+            $mSubId = null;
+            if (!empty($m['sub_team_id'])) {
+                $mSubId = (int)$m['sub_team_id'];
+            }
             $mSubName = $m['sub_team_name'] ?? 'General';
-            $mTrackCls = !empty($m['sub_team_color']) ? getTrackColorClass($m['sub_team_color']) : '';
+            $mTrackCls = '';
+            if (!empty($m['sub_team_color'])) {
+                $mTrackCls = getTrackColorClass($m['sub_team_color']);
+            }
             $mTier = $m['access_role'] ?? 'member';
             if ((int)($m['user_id'] ?? 0) === (int)$project['manager_id']) {
                 $mTier = 'pm';
@@ -843,9 +957,17 @@ include __DIR__ . '/includes/header.php';
             }
             $canResend = $isPm || ($isLeader && $mSubId !== null && in_array($mSubId, $ledSubTeamIds, true));
             $searchKey = strtolower($m['name'] . ' ' . $m['email'] . ' ' . $m['role'] . ' ' . $mSubName . ' ' . $mTier);
+            $dataSubTeamAttr = 'general';
+            if ($mSubId) {
+                $dataSubTeamAttr = (string)(int)$mSubId;
+            }
+            $statusBadgeClass = 'status-badge status-pending';
+            if ($isActive) {
+                $statusBadgeClass = 'status-badge status-active';
+            }
           ?>
             <div class="roster-item"
-                 data-subteam="<?= $mSubId ? (int)$mSubId : 'general' ?>"
+                 data-subteam="<?= e($dataSubTeamAttr) ?>"
                  data-search="<?= e($searchKey) ?>">
               <div class="roster-user-info">
                 <div class="dev-avatar" style="background:<?= e($m['avatar_color'] ?: '#5795d6') ?>;">
@@ -873,7 +995,7 @@ include __DIR__ . '/includes/header.php';
                 <?php endif; ?>
 
                 <span class="role-badge <?= e($roleCls) ?>"><?= e($m['role']) ?></span>
-                <span class="status-badge <?= $isActive ? 'status-active' : 'status-pending' ?>"><?= e($m['status']) ?></span>
+                <span class="<?= $statusBadgeClass ?>"><?= e($m['status']) ?></span>
 
                 <div class="roster-actions">
                   <?php if ($isPm && $isActive && (int)($m['user_id'] ?? 0) !== (int)$project['manager_id'] && !empty($subTeams)): ?>
@@ -881,15 +1003,33 @@ include __DIR__ . '/includes/header.php';
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="assign_member_subteam">
                       <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">
+                      <?php
+                        $genSel = '';
+                        if (!$mSubId) {
+                            $genSel = 'selected';
+                        }
+                        $memRoleSel = '';
+                        $leadRoleSel = '';
+                        if ($mTier === 'leader') {
+                            $leadRoleSel = 'selected';
+                        } else {
+                            $memRoleSel = 'selected';
+                        }
+                      ?>
                       <select name="sub_team_id" title="Sub-Team">
-                        <option value="0" <?= !$mSubId ? 'selected' : '' ?>>General</option>
-                        <?php foreach ($subTeams as $st): ?>
-                          <option value="<?= (int)$st['id'] ?>" <?= $mSubId === (int)$st['id'] ? 'selected' : '' ?>><?= e($st['name']) ?></option>
+                        <option value="0" <?= $genSel ?>>General</option>
+                        <?php foreach ($subTeams as $st):
+                          $stSel = '';
+                          if ($mSubId === (int)$st['id']) {
+                              $stSel = 'selected';
+                          }
+                        ?>
+                          <option value="<?= (int)$st['id'] ?>" <?= $stSel ?>><?= e($st['name']) ?></option>
                         <?php endforeach; ?>
                       </select>
                       <select name="access_role" title="Access Role">
-                        <option value="member" <?= $mTier !== 'leader' ? 'selected' : '' ?>>Member</option>
-                        <option value="leader" <?= $mTier === 'leader' ? 'selected' : '' ?>>Leader</option>
+                        <option value="member" <?= $memRoleSel ?>>Member</option>
+                        <option value="leader" <?= $leadRoleSel ?>>Leader</option>
                       </select>
                       <button type="submit" class="roster-btn">Save</button>
                     </form>

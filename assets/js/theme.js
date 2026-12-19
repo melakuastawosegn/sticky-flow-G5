@@ -3,13 +3,20 @@
 var stickyToastTimer = null;
 
 function applyTheme(theme) {
-  var isDark = theme === 'dark';
+  var isDark = (theme === 'dark');
+  var themeValue = 'light';
+  var sunDisplay = 'none';
+  var moonDisplay = 'block';
+
   if (isDark) {
     document.body.classList.add('dark-mode');
+    themeValue = 'dark';
+    sunDisplay = 'block';
+    moonDisplay = 'none';
   } else {
     document.body.classList.remove('dark-mode');
   }
-  localStorage.setItem('stickyflow-theme', isDark ? 'dark' : 'light');
+  localStorage.setItem('stickyflow-theme', themeValue);
 
   var buttons = document.querySelectorAll('[data-action="toggle-theme"], #themeToggleBtn');
   for (var i = 0; i < buttons.length; i++) {
@@ -17,8 +24,8 @@ function applyTheme(theme) {
     var sun = btn.querySelector('.icon-sun, #sunIcon');
     var moon = btn.querySelector('.icon-moon, #moonIcon');
     if (sun && moon) {
-      sun.style.display = isDark ? 'block' : 'none';
-      moon.style.display = isDark ? 'none' : 'block';
+      sun.style.display = sunDisplay;
+      moon.style.display = moonDisplay;
     }
   }
 
@@ -42,10 +49,14 @@ function showToast(message, isError) {
     return;
   }
 
-  toast.className = isError ? 'toast toast-error' : 'toast';
-  var iconSvg = isError
-    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>'
-    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+  var iconSvg = '';
+  if (isError) {
+    toast.className = 'toast toast-error';
+    iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+  } else {
+    toast.className = 'toast';
+    iconSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+  }
 
   toast.innerHTML = '';
   var badge = document.createElement('span');
@@ -78,11 +89,54 @@ function closeAllModals() {
   }
 }
 
+function togglePasswordVisibility(inputId, btn) {
+  var input = document.getElementById(inputId);
+  if (!input) {
+    return;
+  }
+
+  var eye = btn.querySelector('.pwd-eye');
+  var eyeOff = btn.querySelector('.pwd-eye-off');
+  var isCurrentlyVisible = (input.type === 'text');
+
+  if (isCurrentlyVisible) {
+    input.type = 'password';
+    btn.setAttribute('aria-label', 'Show password');
+    if (eye && eyeOff) {
+      eye.style.display = 'block';
+      eyeOff.style.display = 'none';
+    }
+  } else {
+    input.type = 'text';
+    btn.setAttribute('aria-label', 'Hide password');
+    if (eye && eyeOff) {
+      eye.style.display = 'none';
+      eyeOff.style.display = 'block';
+    }
+  }
+}
+
+function openForgotPasswordModal() {
+  var modal = document.getElementById('forgotPasswordModal');
+  var emailInput = document.getElementById('authEmail');
+  var targetInput = document.getElementById('forgotPwdEmail');
+
+  if (targetInput && emailInput && emailInput.value.trim() !== '') {
+    targetInput.value = emailInput.value.trim();
+  }
+  if (modal) {
+    modal.style.display = 'grid';
+  }
+}
+
 function initStickyTheme() {
-  var saved = localStorage.getItem('stickyflow-theme') || 'light';
+  var saved = localStorage.getItem('stickyflow-theme');
+  if (!saved) {
+    saved = 'light';
+  }
   applyTheme(saved);
 
-  var buttons = document.querySelectorAll('[data-action="toggle-theme"], #themeToggleBtn');
+  var buttons = document.querySelectorAll('.auth-theme, #themeToggleBtn');
   for (var i = 0; i < buttons.length; i++) {
     buttons[i].addEventListener('click', toggleTheme);
   }
@@ -132,7 +186,9 @@ window.StickyTheme = {
   toggleTheme: toggleTheme,
   showToast: showToast,
   closeNotifDropdown: closeNotifDropdown,
-  closeAllModals: closeAllModals
+  closeAllModals: closeAllModals,
+  togglePassword: togglePasswordVisibility,
+  openForgotModal: openForgotPasswordModal
 };
 
 window.addEventListener('DOMContentLoaded', initStickyTheme);

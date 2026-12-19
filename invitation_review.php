@@ -75,8 +75,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ->execute([$invitationId, $userEmail]);
                 $projectId = (int)$row['project_id'];
                 $role = $row['role'] ?: 'Frontend Engineer';
-                $invSubTeamId = !empty($row['sub_team_id']) ? (int)$row['sub_team_id'] : null;
-                $invAccessRole = (($row['invited_access_role'] ?? 'member') === 'leader' && $invSubTeamId !== null) ? 'leader' : 'member';
+                $invSubTeamId = null;
+                if (!empty($row['sub_team_id'])) {
+                    $invSubTeamId = (int)$row['sub_team_id'];
+                }
+                if (($row['invited_access_role'] ?? 'member') === 'leader' && $invSubTeamId !== null) {
+                    $invAccessRole = 'leader';
+                } else {
+                    $invAccessRole = 'member';
+                }
             } else {
                 $stmtProj = $pdo->prepare("SELECT `id` FROM `projects` WHERE `id` = ? LIMIT 1");
                 $stmtProj->execute([$projectId]);
@@ -191,7 +198,10 @@ if ($invId > 0) {
 
 $pageTitle = 'StickyFlow — Review Invitation';
 $activePage = 'review';
-$activeProjectId = $invitation ? (int)$invitation['project_id'] : null;
+$activeProjectId = null;
+if ($invitation) {
+    $activeProjectId = (int)$invitation['project_id'];
+}
 include __DIR__ . '/includes/header.php';
 ?>
 
@@ -240,14 +250,24 @@ include __DIR__ . '/includes/header.php';
           </div>
         </div>
 
+        <?php
+          $trackSummaryText = 'General / Shared Board';
+          if (!empty($invitation['sub_team_name'])) {
+              $trackSummaryText = $invitation['sub_team_name'] . ' Sub-Team';
+          }
+          $roleTypeLabel = 'Sub-Team Contributor';
+          if (($invitation['invited_access_role'] ?? 'member') === 'leader') {
+              $roleTypeLabel = 'Delegated Track Leader';
+          }
+        ?>
         <div class="invitation-info-card">
           <div>
             <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role &amp; Track</div>
             <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= e($invitation['role']) ?></div>
             <p class="text-muted" style="margin:4px 0 0; font-size:12px;">
-              <?= !empty($invitation['sub_team_name']) ? e($invitation['sub_team_name']) . ' Sub-Team' : 'General / Shared Board' ?>
+              <?= e($trackSummaryText) ?>
               &bull;
-              <?= ($invitation['invited_access_role'] ?? 'member') === 'leader' ? 'Delegated Track Leader' : 'Sub-Team Contributor' ?>
+              <?= e($roleTypeLabel) ?>
             </p>
           </div>
           <div class="border-top-line text-muted" style="margin-top:14px; padding-top:10px; font-size:12px; display:flex; flex-direction:column; gap:3px;">

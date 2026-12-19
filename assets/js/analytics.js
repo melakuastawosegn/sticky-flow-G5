@@ -11,14 +11,25 @@ var analyticsCharts = {
 
 function getAnalyticsChartTheme() {
   var isDark = document.body.classList.contains('dark-mode');
+  if (isDark) {
+    return {
+      textColor: '#9ca69f',
+      gridColor: 'rgba(255, 255, 255, 0.08)',
+      tooltipBg: '#222925',
+      tooltipText: '#f2f4ef',
+      primaryLine: '#74b99d',
+      primaryFill: 'rgba(116, 185, 157, 0.12)',
+      idealLine: '#6b7280'
+    };
+  }
   return {
-    textColor: isDark ? '#9ca69f' : '#777b75',
-    gridColor: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
-    tooltipBg: isDark ? '#222925' : '#1c1e1c',
-    tooltipText: isDark ? '#f2f4ef' : '#ffffff',
-    primaryLine: isDark ? '#74b99d' : '#235c47',
-    primaryFill: isDark ? 'rgba(116, 185, 157, 0.12)' : 'rgba(35, 92, 71, 0.08)',
-    idealLine: isDark ? '#6b7280' : '#9ca3af'
+    textColor: '#777b75',
+    gridColor: 'rgba(0, 0, 0, 0.05)',
+    tooltipBg: '#1c1e1c',
+    tooltipText: '#ffffff',
+    primaryLine: '#235c47',
+    primaryFill: 'rgba(35, 92, 71, 0.08)',
+    idealLine: '#9ca3af'
   };
 }
 
@@ -175,13 +186,21 @@ function renderCurrentAnalyticsChart() {
 
 function switchAnalyticsTab(tabName) {
   analyticsTab = tabName;
-  var tabBtns = document.querySelectorAll('.tab-btn[data-tab]');
+  var tabBtns = document.querySelectorAll('.tab-btn');
   for (var i = 0; i < tabBtns.length; i++) {
-    tabBtns[i].classList.toggle('active', tabBtns[i].dataset.tab === tabName);
+    if (tabBtns[i].dataset.tab === tabName) {
+      tabBtns[i].classList.add('active');
+    } else {
+      tabBtns[i].classList.remove('active');
+    }
   }
   var panes = document.querySelectorAll('.analytics-tab-pane');
   for (var j = 0; j < panes.length; j++) {
-    panes[j].style.display = (panes[j].id === 'tabPane-' + tabName) ? 'block' : 'none';
+    if (panes[j].id === 'tabPane-' + tabName) {
+      panes[j].style.display = 'block';
+    } else {
+      panes[j].style.display = 'none';
+    }
   }
   renderCurrentAnalyticsChart();
 }
@@ -199,9 +218,13 @@ function switchAnalyticsTimeframe(days) {
   data.burndown = tfPayload.burndown;
   data.cfd = tfPayload.cfd;
 
-  var timeBtns = document.querySelectorAll('.time-btn[data-timeframe]');
+  var timeBtns = document.querySelectorAll('.time-btn');
   for (var i = 0; i < timeBtns.length; i++) {
-    timeBtns[i].classList.toggle('active', Number(timeBtns[i].dataset.timeframe) === Number(days));
+    if (Number(timeBtns[i].dataset.timeframe) === Number(days)) {
+      timeBtns[i].classList.add('active');
+    } else {
+      timeBtns[i].classList.remove('active');
+    }
   }
 
   var sub = document.getElementById('burndownSubtitle');
@@ -234,16 +257,40 @@ function switchAnalyticsTimeframe(days) {
   renderCurrentAnalyticsChart();
 }
 
+function changeAnalyticsFilters() {
+  var boardSel = document.getElementById('analyticsBoardSelect');
+  var subSel = document.getElementById('analyticsSubTeamSelect');
+  var projectId = '';
+  var subTeam = 'all';
+  var tf = String(analyticsTimeframe || 14);
+
+  if (boardSel) {
+    projectId = boardSel.value;
+    if (boardSel.dataset.timeframe) {
+      tf = boardSel.dataset.timeframe;
+    }
+  }
+  if (subSel) {
+    subTeam = subSel.value;
+  }
+
+  window.location.href = 'analytics.php?project_id=' + encodeURIComponent(projectId)
+    + '&timeframe=' + encodeURIComponent(tf)
+    + '&sub_team=' + encodeURIComponent(subTeam);
+}
+
 function togglePmNoteEdit() {
   var display = document.getElementById('pmNoteDisplay');
   var form = document.getElementById('pmNoteEditForm');
   if (!display || !form) {
     return;
   }
-  var editing = form.style.display === 'block';
-  form.style.display = editing ? 'none' : 'block';
-  display.style.display = editing ? 'block' : 'none';
-  if (!editing) {
+  if (form.style.display === 'block') {
+    form.style.display = 'none';
+    display.style.display = 'block';
+  } else {
+    form.style.display = 'block';
+    display.style.display = 'none';
     var input = document.getElementById('pmNoteInput');
     if (input) {
       input.focus();
@@ -299,6 +346,7 @@ function initAnalyticsCharts() {
 window.AnalyticsView = {
   switchTab: switchAnalyticsTab,
   switchTimeframe: switchAnalyticsTimeframe,
+  changeFilters: changeAnalyticsFilters,
   togglePmNoteEdit: togglePmNoteEdit,
   updateTheme: updateAnalyticsChartTheme,
   exportReport: exportAnalyticsReport

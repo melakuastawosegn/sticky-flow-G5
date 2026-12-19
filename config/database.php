@@ -34,7 +34,11 @@ function getDbConnection(): PDO {
     $dbname = getenv('DB_NAME') ?: ($localConfig['DB_NAME'] ?? 'stickyflow');
     $user = getenv('DB_USER') ?: ($localConfig['DB_USER'] ?? 'root');
     $passEnv = getenv('DB_PASS');
-    $pass = ($passEnv !== false) ? $passEnv : ($localConfig['DB_PASS'] ?? '');
+    if ($passEnv !== false) {
+        $pass = $passEnv;
+    } else {
+        $pass = $localConfig['DB_PASS'] ?? '';
+    }
 
     $dsn = "mysql:host={$host};port={$port};dbname={$dbname};charset=utf8mb4";
     $options = [
@@ -97,14 +101,20 @@ function requireAuth(): array {
     if (!$user) {
         setFlash('Please sign in to access your StickyFlow workspace.', 'error');
         $target = $_SERVER['REQUEST_URI'] ?? '';
-        $suffix = $target !== '' ? '?redirect=' . urlencode(basename($target)) : '';
+        $suffix = '';
+        if ($target !== '') {
+            $suffix = '?redirect=' . urlencode(basename($target));
+        }
         redirect('login.php' . $suffix);
     }
     return $user;
 }
 
 function appUrl(string $relativePath): string {
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $protocol = 'http';
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        $protocol = 'https';
+    }
     $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     return "{$protocol}://{$host}{$dir}/" . ltrim($relativePath, '/');
@@ -218,7 +228,11 @@ function getProjectRoleContext(PDO $pdo, array $project, array $user): array {
     foreach ($subTeams as $st) {
         $stId = (int)$st['id'];
         $st['id'] = $stId;
-        $st['leader_user_id'] = $st['leader_user_id'] !== null ? (int)$st['leader_user_id'] : null;
+        if ($st['leader_user_id'] !== null) {
+            $st['leader_user_id'] = (int)$st['leader_user_id'];
+        } else {
+            $st['leader_user_id'] = null;
+        }
         $subTeamsById[$stId] = $st;
         if ($st['leader_user_id'] === $userId) {
             $ledSubTeams[] = $st;

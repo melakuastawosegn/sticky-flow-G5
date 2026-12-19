@@ -94,7 +94,10 @@ function enforceWipLocks(PDO $pdo, int $projectId): array {
         foreach ($expired as $card) {
             $cardId = (int)$card['id'];
             $est = (float)$card['estimated_hours'];
-            $prevOwnerId = !empty($card['locked_by_user_id']) ? (int)$card['locked_by_user_id'] : null;
+            $prevOwnerId = null;
+            if (!empty($card['locked_by_user_id'])) {
+                $prevOwnerId = (int)$card['locked_by_user_id'];
+            }
 
             $stmtUp->execute([$todoColId, $cardId]);
             $msg = "Card \"{$card['title']}\" exceeded 50% of its {$est}h estimate in In Progress and was forcefully returned to To Do.";
@@ -119,11 +122,17 @@ function canActOnLockedCard(array $task, string $currentStage, int $userId, arra
     if ($currentStage !== 'in_progress' || !empty($roleCtx['is_pm'])) {
         return true;
     }
-    $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+    $taskSubId = null;
+    if (!empty($task['sub_team_id'])) {
+        $taskSubId = (int)$task['sub_team_id'];
+    }
     if (canUserOverrideSubTeamLock($roleCtx, $taskSubId)) {
         return true;
     }
-    $lockedById = $task['locked_by_user_id'] !== null ? (int)$task['locked_by_user_id'] : null;
+    $lockedById = null;
+    if ($task['locked_by_user_id'] !== null) {
+        $lockedById = (int)$task['locked_by_user_id'];
+    }
     return $lockedById === null || $lockedById === $userId;
 }
 
@@ -171,7 +180,10 @@ function formatCardDate(?string $dateStr): string {
         return '';
     }
     $ts = strtotime($dateStr);
-    return $ts ? date('M j', $ts) : $dateStr;
+    if ($ts) {
+        return date('M j', $ts);
+    }
+    return $dateStr;
 }
 
 // Enforce expired WIP timers before handling page requests
@@ -237,7 +249,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect($boardRedirect);
         }
 
-        $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+        $taskSubId = null;
+        if (!empty($task['sub_team_id'])) {
+            $taskSubId = (int)$task['sub_team_id'];
+        }
         if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
             denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your role access.', 403, $boardRedirect, 'Back to Board');
         }
@@ -277,9 +292,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $title = trim($_POST['title'] ?? '');
         $description = trim($_POST['description'] ?? '');
         $columnId = (int)($_POST['column_id'] ?? ($_POST['column_id_fallback'] ?? 0));
-        $priority = in_array($_POST['priority'] ?? '', ['low', 'medium', 'high'], true) ? $_POST['priority'] : 'medium';
-        $color = in_array($_POST['color'] ?? '', ['yellow', 'pink', 'green', 'blue', 'purple', 'orange'], true) ? $_POST['color'] : 'yellow';
-        $dueDate = !empty($_POST['due_date']) ? $_POST['due_date'] : null;
+        $priority = 'medium';
+        if (in_array($_POST['priority'] ?? '', ['low', 'medium', 'high'], true)) {
+            $priority = $_POST['priority'];
+        }
+        $color = 'yellow';
+        if (in_array($_POST['color'] ?? '', ['yellow', 'pink', 'green', 'blue', 'purple', 'orange'], true)) {
+            $color = $_POST['color'];
+        }
+        $dueDate = null;
+        if (!empty($_POST['due_date'])) {
+            $dueDate = $_POST['due_date'];
+        }
         $tags = trim($_POST['tags'] ?? '');
 
         $estRaw = trim($_POST['estimated_hours'] ?? '');
@@ -289,7 +313,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $targetSubIdRaw = (int)($_POST['sub_team_id'] ?? ($_POST['sub_team_id_fallback'] ?? 0));
-        $targetSubId = $targetSubIdRaw > 0 ? $targetSubIdRaw : null;
+        $targetSubId = null;
+        if ($targetSubIdRaw > 0) {
+            $targetSubId = $targetSubIdRaw;
+        }
 
         if ($targetSubId !== null && !isset($subTeamsById[$targetSubId])) {
             setFlash('Invalid sub-team selected for task.', 'error');
@@ -307,7 +334,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 foreach ($decoded as $item) {
                     $txt = trim((string)($item['text'] ?? ''));
                     if ($txt !== '') {
-                        $parsedSubtasks[] = ['text' => $txt, 'done' => !empty($item['done']) ? 1 : 0];
+                        $doneFlag = 0;
+                        if (!empty($item['done'])) {
+                            $doneFlag = 1;
+                        }
+                        $parsedSubtasks[] = ['text' => $txt, 'done' => $doneFlag];
                     }
                 }
             }
@@ -345,14 +376,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect($boardRedirect);
             }
 
-            $existingSubId = !empty($existing['sub_team_id']) ? (int)$existing['sub_team_id'] : null;
+            $existingSubId = null;
+            if (!empty($existing['sub_team_id'])) {
+                $existingSubId = (int)$existing['sub_team_id'];
+            }
             if (!canUserAccessSubTeam($roleCtx, $existingSubId)) {
                 denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your role access.', 403, $boardRedirect, 'Back to Board');
             }
 
             $currentStage = classifyColumnStage($existing['column_title']);
             $colChanged = ((int)$existing['column_id'] !== $columnId);
-            $existingEst = $existing['estimated_hours'] !== null ? round((float)$existing['estimated_hours'], 2) : null;
+            $existingEst = null;
+            if ($existing['estimated_hours'] !== null) {
+                $existingEst = round((float)$existing['estimated_hours'], 2);
+            }
             $estChanged = ((string)$estHours !== (string)$existingEst);
             $subTeamChanged = ($existingSubId !== $targetSubId);
 
@@ -379,9 +416,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($colChanged) {
-                $act = ($targetStage === 'in_progress') ? 'card_locked' : 'card_moved';
                 if ($currentStage === 'in_progress' && $targetStage === 'todo') {
                     $act = 'card_returned_reset';
+                } elseif ($targetStage === 'in_progress') {
+                    $act = 'card_locked';
+                } else {
+                    $act = 'card_moved';
                 }
                 logActivity($pdo, $projectId, $user['name'], $act, "Updated/moved \"{$title}\" to {$targetColTitle}");
             }
@@ -391,9 +431,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtMax->execute([$columnId]);
             $nextOrder = (int)$stmtMax->fetchColumn();
 
-            $lockedId = ($targetStage === 'in_progress') ? $userId : null;
-            $lockedName = ($targetStage === 'in_progress') ? $user['name'] : null;
-            $startedSql = ($targetStage === 'in_progress') ? 'NOW()' : 'NULL';
+            $lockedId = null;
+            $lockedName = null;
+            $startedSql = 'NULL';
+            if ($targetStage === 'in_progress') {
+                $lockedId = $userId;
+                $lockedName = $user['name'];
+                $startedSql = 'NOW()';
+            }
 
             $sqlIns = "INSERT INTO `task_cards` (`project_id`, `column_id`, `sub_team_id`, `title`, `description`, `priority`, `color`, `due_date`, `tags`, `estimated_hours`, `locked_by_user_id`, `locked_by_name`, `in_progress_started_at`, `sort_order`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {$startedSql}, ?)";
             $pdo->prepare($sqlIns)->execute([$projectId, $columnId, $targetSubId, $title, $description, $priority, $color, $dueDate, $tags, $estHours, $lockedId, $lockedName, $nextOrder]);
@@ -413,7 +458,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $task = $stmtFetch->fetch();
 
         if ($task) {
-            $taskSubId = !empty($task['sub_team_id']) ? (int)$task['sub_team_id'] : null;
+            $taskSubId = null;
+            if (!empty($task['sub_team_id'])) {
+                $taskSubId = (int)$task['sub_team_id'];
+            }
             if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
                 denyAccess('403 Forbidden • Sub-Team Scope Denied', 'Cannot delete a task belonging to another sub-team.', 403, $boardRedirect, 'Back to Board');
             }
@@ -430,12 +478,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'toggle_subtask') {
         $subId = (int)($_POST['subtask_id'] ?? 0);
-        $done = !empty($_POST['done']) ? 1 : 0;
+        $done = 0;
+        if (!empty($_POST['done'])) {
+            $done = 1;
+        }
         $stmtChk = $pdo->prepare("SELECT t.`sub_team_id` FROM `subtasks` s JOIN `task_cards` t ON t.id = s.task_id WHERE s.id = ? AND t.project_id = ?");
         $stmtChk->execute([$subId, $projectId]);
         $subTeamRow = $stmtChk->fetch();
         if ($subTeamRow) {
-            $taskSubId = !empty($subTeamRow['sub_team_id']) ? (int)$subTeamRow['sub_team_id'] : null;
+            $taskSubId = null;
+            if (!empty($subTeamRow['sub_team_id'])) {
+                $taskSubId = (int)$subTeamRow['sub_team_id'];
+            }
             if (!canUserAccessSubTeam($roleCtx, $taskSubId)) {
                 denyAccess('403 Forbidden • Sub-Team Scope Denied', 'Cannot modify subtasks on another sub-team card.', 403, $boardRedirect, 'Back to Board');
             }
@@ -522,31 +576,63 @@ foreach ($rawTasks as $t) {
         $completedTasksCount++;
     }
 
-    $est = $t['estimated_hours'] !== null ? (float)$t['estimated_hours'] : null;
-    $lockedById = $t['locked_by_user_id'] !== null ? (int)$t['locked_by_user_id'] : null;
-    $elapsedSec = $t['elapsed_seconds'] !== null ? max(0, (int)$t['elapsed_seconds']) : null;
-    $limitSec = ($est !== null && $est > 0) ? ($est * 1800) : null;
+    $est = null;
+    if ($t['estimated_hours'] !== null) {
+        $est = (float)$t['estimated_hours'];
+    }
+    $lockedById = null;
+    if ($t['locked_by_user_id'] !== null) {
+        $lockedById = (int)$t['locked_by_user_id'];
+    }
+    $elapsedSec = null;
+    if ($t['elapsed_seconds'] !== null) {
+        $elapsedSec = max(0, (int)$t['elapsed_seconds']);
+    }
+    $limitSec = null;
+    if ($est !== null && $est > 0) {
+        $limitSec = $est * 1800;
+    }
 
     $lockState = 'unlocked';
     $remainingSec = null;
     if ($stage === 'in_progress' && $limitSec !== null && $elapsedSec !== null) {
         $remainingSec = max(0, (int)round($limitSec - $elapsedSec));
-        $lockState = ($elapsedSec >= ($limitSec * 0.75)) ? 'warning' : 'locked';
+        if ($elapsedSec >= ($limitSec * 0.75)) {
+            $lockState = 'warning';
+        } else {
+            $lockState = 'locked';
+        }
         if ($minRemainingSec === null || $remainingSec < $minRemainingSec) {
             $minRemainingSec = $remainingSec;
         }
     }
 
-    $tSubTeamId = !empty($t['sub_team_id']) ? (int)$t['sub_team_id'] : null;
+    $tSubTeamId = null;
+    if (!empty($t['sub_team_id'])) {
+        $tSubTeamId = (int)$t['sub_team_id'];
+    }
     $canOverrideThisCard = $isPm || canUserOverrideSubTeamLock($roleCtx, $tSubTeamId);
     $isLockedForUser = ($stage === 'in_progress' && $lockedById !== null && $lockedById !== $userId && !$canOverrideThisCard);
+
+    $lockLimitHours = null;
+    if ($est !== null && $est > 0) {
+        $lockLimitHours = round($est * 0.5, 2);
+    }
+    $elapsedHours = null;
+    if ($stage === 'in_progress' && $elapsedSec !== null) {
+        $elapsedHours = round($elapsedSec / 3600, 2);
+    }
+    $remainingHours = null;
+    if ($remainingSec !== null) {
+        $remainingHours = round($remainingSec / 3600, 2);
+    }
 
     $t['column_stage'] = $stage;
     $t['sub_team_id'] = $tSubTeamId;
     $t['estimated_hours'] = $est;
-    $t['lock_limit_hours'] = ($est !== null && $est > 0) ? round($est * 0.5, 2) : null;
-    $t['elapsed_hours'] = ($stage === 'in_progress' && $elapsedSec !== null) ? round($elapsedSec / 3600, 2) : null;
-    $t['remaining_lock_hours'] = $remainingSec !== null ? round($remainingSec / 3600, 2) : null;
+    $t['lock_limit_hours'] = $lockLimitHours;
+    $t['elapsed_hours'] = $elapsedHours;
+    $t['remaining_lock_hours'] = $remainingHours;
     $t['lock_state'] = $lockState;
     $t['is_locked_for_user'] = $isLockedForUser;
     $t['is_leader_override'] = (!$isPm && $canOverrideThisCard && $lockedById !== null && $lockedById !== $userId);
@@ -571,21 +657,38 @@ if ($subTeamFilter !== 'all' && $subTeamFilter !== 'general') {
 }
 
 ob_start();
+$clearSearchDisplay = 'none';
+if ($searchQuery !== '') {
+    $clearSearchDisplay = 'inline-flex';
+}
+$prioAllSel = '';
+$prioHighSel = '';
+$prioMedSel = '';
+$prioLowSel = '';
+if ($priorityFilter === 'high') {
+    $prioHighSel = 'selected';
+} elseif ($priorityFilter === 'medium') {
+    $prioMedSel = 'selected';
+} elseif ($priorityFilter === 'low') {
+    $prioLowSel = 'selected';
+} else {
+    $prioAllSel = 'selected';
+}
 ?>
 <div id="boardToolbarActions" class="board-toolbar-group">
   <label class="search-field">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
     <input type="text" id="boardSearchInput" value="<?= e($searchQuery) ?>" placeholder="Search tasks or tags" oninput="BoardView.filterDom()">
-    <button type="button" id="clearSearchBtn" aria-label="Clear search" style="display:<?= $searchQuery ? 'inline-flex' : 'none' ?>" onclick="BoardView.clearSearch()">
+    <button type="button" id="clearSearchBtn" aria-label="Clear search" style="display:<?= $clearSearchDisplay ?>" onclick="BoardView.clearSearch()">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
   </label>
 
   <select id="boardPrioritySelect" aria-label="Filter by priority" onchange="BoardView.filterDom()">
-    <option value="all" <?= $priorityFilter === 'all' ? 'selected' : '' ?>>All priorities</option>
-    <option value="high" <?= $priorityFilter === 'high' ? 'selected' : '' ?>>High priority</option>
-    <option value="medium" <?= $priorityFilter === 'medium' ? 'selected' : '' ?>>Medium priority</option>
-    <option value="low" <?= $priorityFilter === 'low' ? 'selected' : '' ?>>Low priority</option>
+    <option value="all" <?= $prioAllSel ?>>All priorities</option>
+    <option value="high" <?= $prioHighSel ?>>High priority</option>
+    <option value="medium" <?= $prioMedSel ?>>Medium priority</option>
+    <option value="low" <?= $prioLowSel ?>>Low priority</option>
   </select>
 
   <?php if ($isPm): ?>
@@ -647,20 +750,40 @@ include __DIR__ . '/includes/header.php';
           <span>Team members</span>
         </div>
       </div>
+      <?php
+        $inviteBtnLabel = 'View Team';
+        if ($isPm || $isLeader) {
+            $inviteBtnLabel = 'Invite Developers';
+        }
+      ?>
       <a href="team.php?project_id=<?= $projectId ?>" class="button ghost board-invite-btn" id="boardInviteDevsBtn" title="Manage sub-teams &amp; invite developers">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
-        <?= ($isPm || $isLeader) ? 'Invite Developers' : 'View Team' ?>
+        <?= $inviteBtnLabel ?>
       </a>
     </div>
   </section>
 
   <?php if (!empty($subTeams)): ?>
+    <?php
+      $allTracksClass = 'subteam-tab';
+      if ($subTeamFilter === 'all') {
+          $allTracksClass = 'subteam-tab active';
+      }
+      $allTracksText = 'My Authorized Tracks';
+      if ($isPm) {
+          $allTracksText = 'All Tracks';
+      }
+      $generalTrackClass = 'subteam-tab';
+      if ($subTeamFilter === 'general') {
+          $generalTrackClass = 'subteam-tab active';
+      }
+    ?>
     <nav class="board-subteam-bar" id="boardSubTeamBar" aria-label="Filter by authorized sub-team">
       <span class="subteam-bar-label">Track Scope:</span>
-      <a href="board.php?project_id=<?= $projectId ?>" class="subteam-tab <?= $subTeamFilter === 'all' ? 'active' : '' ?>">
-        <?= $isPm ? 'All Tracks' : 'My Authorized Tracks' ?>
+      <a href="board.php?project_id=<?= $projectId ?>" class="<?= $allTracksClass ?>">
+        <?= $allTracksText ?>
       </a>
-      <a href="board.php?project_id=<?= $projectId ?>&sub_team=general" class="subteam-tab <?= $subTeamFilter === 'general' ? 'active' : '' ?>">
+      <a href="board.php?project_id=<?= $projectId ?>&sub_team=general" class="<?= $generalTrackClass ?>">
         General (Shared)
       </a>
       <?php foreach ($subTeams as $st):
@@ -670,10 +793,17 @@ include __DIR__ . '/includes/header.php';
         }
         $isLedByMe = in_array($stId, $roleCtx['led_sub_team_ids'], true);
         $dotColor = $st['color'] ?: '#235c47';
-        $leadTitle = !empty($st['leader_name']) ? 'Leader: ' . $st['leader_name'] : 'No leader assigned';
+        $leadTitle = 'No leader assigned';
+        if (!empty($st['leader_name'])) {
+            $leadTitle = 'Leader: ' . $st['leader_name'];
+        }
+        $stTabClass = 'subteam-tab';
+        if ((string)$subTeamFilter === (string)$stId) {
+            $stTabClass = 'subteam-tab active';
+        }
       ?>
         <a href="board.php?project_id=<?= $projectId ?>&sub_team=<?= $stId ?>"
-           class="subteam-tab <?= (string)$subTeamFilter === (string)$stId ? 'active' : '' ?>"
+           class="<?= $stTabClass ?>"
            title="<?= e($leadTitle) ?>">
           <i class="subteam-dot" style="background:<?= e($dotColor) ?>;"></i>
           <?= e($st['name']) ?>
@@ -697,7 +827,10 @@ include __DIR__ . '/includes/header.php';
     <?php foreach ($columns as $colIdx => $col):
       $colId = (int)$col['id'];
       $colTasks = $tasksByCol[$colId] ?? [];
-      $dotClass = $colIdx > 0 ? 'dot-' . ($colIdx % 4) : '';
+      $dotClass = '';
+      if ($colIdx > 0) {
+          $dotClass = 'dot-' . ($colIdx % 4);
+      }
     ?>
       <article class="column kanban-column" data-column-id="<?= $colId ?>">
         <header class="column-header">
@@ -728,7 +861,7 @@ include __DIR__ . '/includes/header.php';
              ondragleave="BoardView.handleDragLeave(event)"
              ondrop="BoardView.handleDrop(event, <?= $colId ?>)">
           <?php if (!empty($colTasks)): ?>
-            <?php foreach ($colTasks as $task):
+            <?php foreach ($colTasks as $taskIdx => $task):
               $subtasks = $task['subtasks'];
               $doneCount = 0;
               foreach ($subtasks as $s) {
@@ -736,17 +869,40 @@ include __DIR__ . '/includes/header.php';
                       $doneCount++;
                   }
               }
-              $subPct = count($subtasks) > 0 ? (int)round(($doneCount / count($subtasks)) * 100) : 0;
+              $subPct = 0;
+              if (count($subtasks) > 0) {
+                  $subPct = (int)round(($doneCount / count($subtasks)) * 100);
+              }
               $colorClass = 'note-' . ($task['color'] ?: 'yellow');
-              $lockedOtherClass = $task['is_locked_for_user'] ? 'note-locked-other' : '';
-              $warningClass = ($task['lock_state'] === 'warning') ? 'note-warning-pulse' : '';
+              $lockedOtherClass = '';
+              $draggableAttr = 'true';
+              $lockedFlagAttr = '0';
+              if ($task['is_locked_for_user']) {
+                  $lockedOtherClass = 'note-locked-other';
+                  $draggableAttr = 'false';
+                  $lockedFlagAttr = '1';
+              }
+              $warningClass = '';
+              if ($task['lock_state'] === 'warning') {
+                  $warningClass = 'note-warning-pulse';
+              }
+              $tiltClass = '';
+              if ($taskIdx % 3 === 0) {
+                  $tiltClass = 'note-tilt-left';
+              } elseif ($taskIdx % 3 === 1) {
+                  $tiltClass = 'note-tilt-right';
+              }
+              $taskSubJson = '0';
+              if ($task['sub_team_id'] !== null) {
+                  $taskSubJson = (string)$task['sub_team_id'];
+              }
               $taskJson = e(json_encode([
                   'id' => (int)$task['id'],
                   'title' => $task['title'],
                   'description' => $task['description'] ?? '',
                   'column_id' => (int)$task['column_id'],
                   'column_stage' => $task['column_stage'],
-                  'sub_team_id' => $task['sub_team_id'] !== null ? (string)$task['sub_team_id'] : '0',
+                  'sub_team_id' => $taskSubJson,
                   'priority' => $task['priority'],
                   'color' => $task['color'] ?? 'yellow',
                   'due_date' => $task['due_date'] ?? '',
@@ -762,12 +918,12 @@ include __DIR__ . '/includes/header.php';
               ]));
               $searchText = strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? '') . ' ' . ($task['sub_team_name'] ?? 'general'));
             ?>
-              <article class="note sticky-card <?= e($colorClass) ?> <?= e($lockedOtherClass) ?> <?= e($warningClass) ?>"
-                       draggable="<?= $task['is_locked_for_user'] ? 'false' : 'true' ?>"
+              <article class="note sticky-card <?= e($colorClass) ?> <?= e($lockedOtherClass) ?> <?= e($warningClass) ?> <?= e($tiltClass) ?>"
+                       draggable="<?= $draggableAttr ?>"
                        data-task-id="<?= (int)$task['id'] ?>"
                        data-priority="<?= e($task['priority']) ?>"
                        data-search="<?= e($searchText) ?>"
-                       data-locked-for-user="<?= $task['is_locked_for_user'] ? '1' : '0' ?>"
+                       data-locked-for-user="<?= $lockedFlagAttr ?>"
                        data-locked-owner="<?= e($task['locked_by_name'] ?? '') ?>"
                        data-task="<?= $taskJson ?>"
                        ondragstart="BoardView.handleDragStart(event, this)"
@@ -803,16 +959,20 @@ include __DIR__ . '/includes/header.php';
                     $ownerLabel = $task['locked_by_name'];
                     if ($task['is_locked_for_user']) {
                         $chipLabel = "🔒 Locked by {$ownerLabel}";
+                        $lockChipClass = 'card-lock-chip locked-other';
                     } elseif ($isPm && (int)$task['locked_by_user_id'] !== $userId) {
                         $chipLabel = "🔒 Owner: {$ownerLabel} (PM Override)";
+                        $lockChipClass = 'card-lock-chip locked-self';
                     } elseif (!empty($task['is_leader_override'])) {
                         $trackName = $task['sub_team_name'] ?? 'Sub-Team';
                         $chipLabel = "🔒 Owner: {$ownerLabel} ({$trackName} Leader Override)";
+                        $lockChipClass = 'card-lock-chip locked-self';
                     } else {
                         $chipLabel = "🔒 Locked to You ({$ownerLabel})";
+                        $lockChipClass = 'card-lock-chip locked-self';
                     }
                   ?>
-                  <div class="card-lock-chip <?= $task['is_locked_for_user'] ? 'locked-other' : 'locked-self' ?>"><?= e($chipLabel) ?></div>
+                  <div class="<?= $lockChipClass ?>"><?= e($chipLabel) ?></div>
 
                   <?php if ($task['lock_state'] === 'warning' && $task['lock_limit_hours'] !== null): ?>
                     <div class="card-lock-warning" role="alert">
@@ -975,7 +1135,10 @@ include __DIR__ . '/includes/header.php';
               if (!canUserAccessSubTeam($roleCtx, $stId)) {
                   continue;
               }
-              $leadNote = !empty($st['leader_name']) ? ' (Lead: ' . $st['leader_name'] . ')' : '';
+              $leadNote = '';
+              if (!empty($st['leader_name'])) {
+                  $leadNote = ' (Lead: ' . $st['leader_name'] . ')';
+              }
             ?>
               <option value="<?= $stId ?>"><?= e($st['name'] . $leadNote) ?></option>
             <?php endforeach; ?>
@@ -985,9 +1148,14 @@ include __DIR__ . '/includes/header.php';
         <fieldset class="field full color-field">
           <legend>Note color</legend>
           <div class="color-options">
-            <?php foreach (['yellow' => 'Sun', 'pink' => 'Rose', 'green' => 'Mint', 'blue' => 'Sky', 'purple' => 'Lilac', 'orange' => 'Peach'] as $cKey => $cLabel): ?>
+            <?php foreach (['yellow' => 'Sun', 'pink' => 'Rose', 'green' => 'Mint', 'blue' => 'Sky', 'purple' => 'Lilac', 'orange' => 'Peach'] as $cKey => $cLabel):
+              $checkedColorAttr = '';
+              if ($cKey === 'yellow') {
+                  $checkedColorAttr = 'checked';
+              }
+            ?>
               <label title="<?= e($cLabel) ?>">
-                <input type="radio" name="color" value="<?= e($cKey) ?>" <?= $cKey === 'yellow' ? 'checked' : '' ?>>
+                <input type="radio" name="color" value="<?= e($cKey) ?>" <?= $checkedColorAttr ?>>
                 <span class="swatch swatch-<?= e($cKey) ?>">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
                 </span>

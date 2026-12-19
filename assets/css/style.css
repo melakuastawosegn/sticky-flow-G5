@@ -301,12 +301,12 @@ body.dark-mode .auth-tabs button.active { background: #1b211e; color: #f2f4ef; }
   flex-direction: column;
   gap: 7px;
 }
-.auth-form > label > span:first-child {
+.auth-field-label {
   color: #1c1e1c;
   font-size: 11px;
   font-weight: 700;
 }
-body.dark-mode .auth-form > label > span:first-child { color: #f2f4ef; }
+body.dark-mode .auth-field-label { color: #f2f4ef; }
 .auth-input {
   height: 47px;
   display: flex;
@@ -509,19 +509,19 @@ body.dark-mode .brand p { color: #9ca69f; }
   border: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 4px 9px rgba(30, 35, 30, 0.12);
 }
-.brand-mark span:nth-child(1) {
+.brand-mark .brand-note-1 {
   left: 2px;
   top: 9px;
   background: #ffd86c;
   transform: rotate(-10deg);
 }
-.brand-mark span:nth-child(2) {
+.brand-mark .brand-note-2 {
   right: 2px;
   top: 3px;
   background: #9bd3bd;
   transform: rotate(7deg);
 }
-.brand-mark span:nth-child(3) {
+.brand-mark .brand-note-3 {
   left: 8px;
   bottom: 0;
   background: #f0a7b7;
@@ -1019,8 +1019,8 @@ body.dark-mode .card-list.drag-over { background: rgba(116, 185, 157, 0.11); out
   pointer-events: none;
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.2), transparent 35%);
 }
-.note:nth-child(3n + 1) { transform: rotate(-0.35deg); }
-.note:nth-child(3n + 2) { transform: rotate(0.3deg); }
+.note.note-tilt-left { transform: rotate(-0.35deg); }
+.note.note-tilt-right { transform: rotate(0.3deg); }
 .note:hover {
   z-index: 2;
   transform: translateY(-3px) rotate(0);

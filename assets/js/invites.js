@@ -1,7 +1,7 @@
 // StickyFlow Team Directory & Sub-Team UI Helpers
 
 function setInviteMode(mode) {
-  var isBatch = mode === 'batch';
+  var isBatch = (mode === 'batch');
   var actionInput = document.getElementById('inviteFormAction');
   var singleBox = document.getElementById('inviteSingleFields');
   var batchBox = document.getElementById('inviteBatchFields');
@@ -11,29 +11,24 @@ function setInviteMode(mode) {
   var devEmail = document.getElementById('invDevEmail');
   var batchEmails = document.getElementById('invBatchEmails');
 
-  if (actionInput) {
-    actionInput.value = isBatch ? 'invite_batch' : 'invite_single';
-  }
-  if (singleBox) {
-    singleBox.style.display = isBatch ? 'none' : 'flex';
-  }
-  if (batchBox) {
-    batchBox.style.display = isBatch ? 'block' : 'none';
-  }
-  if (btnSingle) {
-    btnSingle.classList.toggle('active', !isBatch);
-  }
-  if (btnBatch) {
-    btnBatch.classList.toggle('active', isBatch);
-  }
-  if (devName) {
-    devName.required = !isBatch;
-  }
-  if (devEmail) {
-    devEmail.required = !isBatch;
-  }
-  if (batchEmails) {
-    batchEmails.required = isBatch;
+  if (isBatch) {
+    if (actionInput) { actionInput.value = 'invite_batch'; }
+    if (singleBox) { singleBox.style.display = 'none'; }
+    if (batchBox) { batchBox.style.display = 'block'; }
+    if (btnSingle) { btnSingle.classList.remove('active'); }
+    if (btnBatch) { btnBatch.classList.add('active'); }
+    if (devName) { devName.required = false; }
+    if (devEmail) { devEmail.required = false; }
+    if (batchEmails) { batchEmails.required = true; }
+  } else {
+    if (actionInput) { actionInput.value = 'invite_single'; }
+    if (singleBox) { singleBox.style.display = 'flex'; }
+    if (batchBox) { batchBox.style.display = 'none'; }
+    if (btnSingle) { btnSingle.classList.add('active'); }
+    if (btnBatch) { btnBatch.classList.remove('active'); }
+    if (devName) { devName.required = true; }
+    if (devEmail) { devEmail.required = true; }
+    if (batchEmails) { batchEmails.required = false; }
   }
 }
 
@@ -48,8 +43,11 @@ function setInviteRole(roleTitle, btnEl) {
     if (chip.classList.contains('subteam-template-chip')) {
       continue;
     }
-    var selected = (chip === btnEl) || (chip.innerText.indexOf(roleTitle) !== -1);
-    chip.classList.toggle('selected', selected);
+    if (chip === btnEl || chip.innerText.indexOf(roleTitle) !== -1) {
+      chip.classList.add('selected');
+    } else {
+      chip.classList.remove('selected');
+    }
   }
 }
 
@@ -72,15 +70,26 @@ function fillSubTeamTemplate(name, desc, color) {
   var templateChips = document.querySelectorAll('.subteam-template-chip');
   for (var i = 0; i < templateChips.length; i++) {
     var chip = templateChips[i];
-    chip.classList.toggle('selected', chip.dataset.template === name);
+    if (chip.dataset.template === name) {
+      chip.classList.add('selected');
+    } else {
+      chip.classList.remove('selected');
+    }
   }
 }
 
 function filterTeamRoster() {
   var searchEl = document.getElementById('teamSearchInput');
   var subFilterEl = document.getElementById('teamSubTeamFilter');
-  var query = searchEl ? searchEl.value.trim().toLowerCase() : '';
-  var subFilter = subFilterEl ? subFilterEl.value : 'all';
+  var query = '';
+  var subFilter = 'all';
+
+  if (searchEl) {
+    query = searchEl.value.trim().toLowerCase();
+  }
+  if (subFilterEl) {
+    subFilter = subFilterEl.value;
+  }
 
   var rows = document.querySelectorAll('.roster-item');
   for (var i = 0; i < rows.length; i++) {
@@ -89,7 +98,11 @@ function filterTeamRoster() {
     var rowSub = row.dataset.subteam || 'general';
     var matchesText = (query === '') || (text.indexOf(query) !== -1);
     var matchesSub = (subFilter === 'all') || (rowSub === subFilter);
-    row.style.display = (matchesText && matchesSub) ? 'flex' : 'none';
+    if (matchesText && matchesSub) {
+      row.style.display = 'flex';
+    } else {
+      row.style.display = 'none';
+    }
   }
 }
 

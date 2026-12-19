@@ -6,7 +6,10 @@
 
 require_once __DIR__ . '/config/database.php';
 
-$joinId = isset($_GET['join']) ? (int)$_GET['join'] : 0;
+$joinId = 0;
+if (isset($_GET['join'])) {
+    $joinId = (int)$_GET['join'];
+}
 $user = getAuthUser();
 
 if ($user) {

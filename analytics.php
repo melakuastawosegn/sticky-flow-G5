@@ -25,7 +25,10 @@ $timeframe = (int)($_GET['timeframe'] ?? ($_POST['timeframe'] ?? 14));
 if (!in_array($timeframe, [7, 14, 30], true)) {
     $timeframe = 14;
 }
-$initialTab = in_array($_GET['tab'] ?? '', ['burndown', 'cfd', 'aging', 'workload'], true) ? $_GET['tab'] : 'burndown';
+$initialTab = 'burndown';
+if (in_array($_GET['tab'] ?? '', ['burndown', 'cfd', 'aging', 'workload'], true)) {
+    $initialTab = $_GET['tab'];
+}
 
 if ($projectId <= 0 && !empty($accessibleProjects)) {
     $projectId = (int)$accessibleProjects[0]['id'];
@@ -67,9 +70,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             denyAccess('403 Forbidden • PM Permission Required', 'Only the Project Manager can edit or post the Sprint PM Note (FR-012 / FR-020).', 403, "analytics.php?project_id={$projectId}", 'Back to Analytics');
         }
         $pmNoteInput = trim((string)($_POST['pm_note'] ?? ''));
+        if ($pmNoteInput !== '') {
+            $pmNoteVal = $pmNoteInput;
+            $pmLogMsg = 'Updated Sprint PM Note';
+        } else {
+            $pmNoteVal = null;
+            $pmLogMsg = 'Cleared Sprint PM Note';
+        }
         $pdo->prepare("UPDATE `projects` SET `pm_note` = ? WHERE `id` = ?")
-            ->execute([$pmNoteInput !== '' ? $pmNoteInput : null, $projectId]);
-        logActivity($pdo, $projectId, $user['name'], 'pm_note_updated', $pmNoteInput !== '' ? 'Updated Sprint PM Note' : 'Cleared Sprint PM Note');
+            ->execute([$pmNoteVal, $projectId]);
+        logActivity($pdo, $projectId, $user['name'], 'pm_note_updated', $pmLogMsg);
         setFlash('PM Note updated!', 'success');
         redirect("analytics.php?project_id={$projectId}&timeframe={$postTf}&sub_team=" . urlencode($subTeamFilter));
     }
@@ -82,11 +92,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $targetCard = $stmtCard->fetch();
 
             if ($targetCard) {
-                $cardSubId = !empty($targetCard['sub_team_id']) ? (int)$targetCard['sub_team_id'] : null;
+                $cardSubId = null;
+                if (!empty($targetCard['sub_team_id'])) {
+                    $cardSubId = (int)$targetCard['sub_team_id'];
+                }
                 if (!canUserAccessSubTeam($roleCtx, $cardSubId)) {
                     denyAccess('403 Forbidden • Sub-Team Scope Denied', 'This task belongs to another sub-team outside your access scope.', 403, "analytics.php?project_id={$projectId}&tab=aging", 'Back to Aging Analytics');
                 }
-                $lockedBy = $targetCard['locked_by_user_id'] !== null ? (int)$targetCard['locked_by_user_id'] : null;
+                $lockedBy = null;
+                if ($targetCard['locked_by_user_id'] !== null) {
+                    $lockedBy = (int)$targetCard['locked_by_user_id'];
+                }
                 $canLeaderOverride = canUserOverrideSubTeamLock($roleCtx, $cardSubId);
                 if (!$isPm && !$canLeaderOverride && $lockedBy !== null && $lockedBy !== $userId) {
                     denyAccess('403 Forbidden • Card WIP Locked', 'Only the lock holder, Sub-Team Leader, or Project Manager can resolve/reset this WIP warning card.', 403, "analytics.php?project_id={$projectId}&tab=aging", 'Back to Aging Analytics');
@@ -223,7 +239,10 @@ function buildAnalyticsTimeframeSeries(
                     continue;
                 }
                 $updated = substr((string)($c['updated_at'] ?? $c['created_at'] ?? $todayStr), 0, 10);
-                $wipStart = !empty($c['in_progress_started_at']) ? substr((string)$c['in_progress_started_at'], 0, 10) : null;
+                $wipStart = null;
+                if (!empty($c['in_progress_started_at'])) {
+                    $wipStart = substr((string)$c['in_progress_started_at'], 0, 10);
+                }
                 $stage = $c['stage'] ?? classifyColumnStage($c['column_title'] ?? '');
 
                 if ($stage === 'done' && $updated <= $dayStr) {
@@ -257,17 +276,27 @@ function buildAnalyticsTimeframeSeries(
         }
     }
 
-    $maxActual = !empty($actualRemaining) ? max($actualRemaining) : 0;
+    $maxActual = 0;
+    if (!empty($actualRemaining)) {
+        $maxActual = max($actualRemaining);
+    }
     $startScope = max(0, $maxActual, $totalCurrent);
     $ideal = [];
     for ($i = 0; $i < $days; $i++) {
-        $ideal[] = ($startScope > 0) ? round($startScope * (1.0 - ($i / max(1, $days - 1))), 1) : 0;
+        if ($startScope > 0) {
+            $ideal[] = round($startScope * (1.0 - ($i / max(1, $days - 1))), 1);
+        } else {
+            $ideal[] = 0;
+        }
     }
 
     $projCreatedTs = strtotime($project['created_at'] ?? 'today');
     $spanDays = max(1, min($days, (int)ceil((time() - $projCreatedTs) / 86400.0)));
     $velocityVal = round($doneInWindow / $spanDays, 2);
-    $velocityDisplay = ($doneInWindow > 0) ? ('~' . number_format($velocityVal, 1) . ' notes / day') : '0.0 notes / day';
+    $velocityDisplay = '0.0 notes / day';
+    if ($doneInWindow > 0) {
+        $velocityDisplay = '~' . number_format($velocityVal, 1) . ' notes / day';
+    }
 
     $currentRem = max(0, $totalCurrent - $doneCount);
     if ($totalCurrent === 0) {
@@ -278,7 +307,11 @@ function buildAnalyticsTimeframeSeries(
         $paceLabel = '100% Complete';
     } elseif (!empty($project['due_date'])) {
         $projectedRelease = date('M d, Y', strtotime($project['due_date']));
-        $paceLabel = ($doneCount > 0) ? 'Active Sprint Burn' : 'Sprint Starting';
+        if ($doneCount > 0) {
+            $paceLabel = 'Active Sprint Burn';
+        } else {
+            $paceLabel = 'Sprint Starting';
+        }
     } elseif ($velocityVal > 0) {
         $estDaysLeft = (int)ceil($currentRem / $velocityVal);
         $projectedRelease = date('M d, Y', strtotime("+{$estDaysLeft} days"));
@@ -324,9 +357,18 @@ foreach ($cards as $idx => $card) {
 
     if ($stage === 'in_progress' || $stage === 'review') {
         $idleDays = max(0.0, ((float)($card['idle_seconds'] ?? 0)) / 86400.0);
-        $estHours = ($card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) ? (float)$card['estimated_hours'] : null;
-        $wipSec = ($card['wip_elapsed_seconds'] !== null) ? max(0.0, (float)$card['wip_elapsed_seconds']) : 0.0;
-        $halfCapSec = ($estHours !== null) ? ($estHours * 1800.0) : null;
+        $estHours = null;
+        if ($card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) {
+            $estHours = (float)$card['estimated_hours'];
+        }
+        $wipSec = 0.0;
+        if ($card['wip_elapsed_seconds'] !== null) {
+            $wipSec = max(0.0, (float)$card['wip_elapsed_seconds']);
+        }
+        $halfCapSec = null;
+        if ($estHours !== null) {
+            $halfCapSec = $estHours * 1800.0;
+        }
         $isWipWarning = ($stage === 'in_progress' && $halfCapSec !== null && $wipSec >= ($halfCapSec * 0.75));
 
         if ($idleDays >= 7.0) {
@@ -351,7 +393,10 @@ foreach ($cards as $idx => $card) {
     } elseif ($stage === 'done') {
         $startTs = strtotime($card['in_progress_started_at'] ?: $card['created_at']);
         $endTs = strtotime($card['updated_at'] ?: $card['created_at']);
-        $rawDays = ($endTs > $startTs) ? (($endTs - $startTs) / 86400.0) : 0.0;
+        $rawDays = 0.0;
+        if ($endTs > $startTs) {
+            $rawDays = ($endTs - $startTs) / 86400.0;
+        }
         if ($rawDays < 0.05 && $card['estimated_hours'] !== null && (float)$card['estimated_hours'] > 0) {
             $cycleDaysList[] = min(5.0, max(0.1, round(((float)$card['estimated_hours']) / 8.0, 1)));
         } else {
@@ -375,8 +420,14 @@ $doneCount = count($stageCards['done']);
 $activeWip = $inProgressCount + $reviewCount;
 
 $targetCards = $totalCards;
-$completionPct = ($totalCards > 0) ? (int)round(($doneCount / $totalCards) * 100) : 0;
-$avgCycleTime = !empty($cycleDaysList) ? round(array_sum($cycleDaysList) / count($cycleDaysList), 1) : 0.0;
+$completionPct = 0;
+if ($totalCards > 0) {
+    $completionPct = (int)round(($doneCount / $totalCards) * 100);
+}
+$avgCycleTime = 0.0;
+if (!empty($cycleDaysList)) {
+    $avgCycleTime = round(array_sum($cycleDaysList) / count($cycleDaysList), 1);
+}
 
 $activeMemberCount = 0;
 foreach ($members as $m) {
@@ -448,7 +499,11 @@ $workloadActive = [];
 $workloadCompleted = [];
 $rosterRows = array_values($memberStats);
 foreach ($rosterRows as $mr) {
-    $roleAbbr = str_contains(strtolower($mr['role']), 'manager') ? 'PM' : explode(' ', trim($mr['role']))[0];
+    if (str_contains(strtolower($mr['role']), 'manager')) {
+        $roleAbbr = 'PM';
+    } else {
+        $roleAbbr = explode(' ', trim($mr['role']))[0];
+    }
     $workloadLabels[] = "{$mr['name']} ({$roleAbbr})";
     $workloadActive[] = (int)$mr['active'];
     $workloadCompleted[] = (int)$mr['completed'];
@@ -464,7 +519,16 @@ $throughputPerDay = $activeSeries['burndown']['velocity_num'];
 
 $defaultPmNote = 'Keep work-in-progress balanced across the team and review aged or 50%-cap cards promptly.';
 $savedPmNote = trim((string)($project['pm_note'] ?? ''));
-$pmNoteDisplay = ($savedPmNote !== '') ? $savedPmNote : $defaultPmNote;
+$pmNoteDisplay = $defaultPmNote;
+if ($savedPmNote !== '') {
+    $pmNoteDisplay = $savedPmNote;
+}
+
+if (empty($workloadLabels)) {
+    $workloadLabels = ['Project Team (Empty)'];
+    $workloadActive = [0];
+    $workloadCompleted = [0];
+}
 
 $analyticsPayload = [
     'project_id' => $projectId,
@@ -491,9 +555,9 @@ $analyticsPayload = [
         'data' => $agingCounts,
     ],
     'workload' => [
-        'labels' => !empty($workloadLabels) ? $workloadLabels : ['Project Team (Empty)'],
-        'active' => !empty($workloadActive) ? $workloadActive : [0],
-        'completed' => !empty($workloadCompleted) ? $workloadCompleted : [0],
+        'labels' => $workloadLabels,
+        'active' => $workloadActive,
+        'completed' => $workloadCompleted,
     ],
     'distribution' => [
         'backlog' => ['count' => $backlogCount, 'pct' => $distPcts['backlog']],
@@ -523,27 +587,55 @@ include __DIR__ . '/includes/header.php';
           <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>" style="margin-left:6px;"><?= e($roleCtx['badge']) ?></span>
         </div>
         <h2><?= e($project['title']) ?> &bull; Sprint Insights</h2>
-        <p>Live MySQL throughput, cumulative flow, card aging and WIP balance<?= !$isPm ? ' (Scoped to your authorized sub-team + General)' : '' ?></p>
+        <?php
+          $scopedHint = '';
+          if (!$isPm) {
+              $scopedHint = ' (Scoped to your authorized sub-team + General)';
+          }
+        ?>
+        <p>Live MySQL throughput, cumulative flow, card aging and WIP balance<?= $scopedHint ?></p>
       </div>
 
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-        <select class="select-dropdown" id="analyticsBoardSelect" data-timeframe="<?= $timeframe ?>" onchange="window.location.href='analytics.php?project_id=' + this.value + '&timeframe=' + (this.dataset.timeframe || '<?= $timeframe ?>')">
-          <?php foreach ($accessibleProjects as $ap): ?>
-            <option value="<?= (int)$ap['id'] ?>" <?= (int)$ap['id'] === $projectId ? 'selected' : '' ?>><?= e($ap['title']) ?></option>
+        <select class="select-dropdown" id="analyticsBoardSelect" data-timeframe="<?= $timeframe ?>" onchange="AnalyticsView.changeFilters()">
+          <?php foreach ($accessibleProjects as $ap):
+            $boardSelAttr = '';
+            if ((int)$ap['id'] === $projectId) {
+                $boardSelAttr = 'selected';
+            }
+          ?>
+            <option value="<?= (int)$ap['id'] ?>" <?= $boardSelAttr ?>><?= e($ap['title']) ?></option>
           <?php endforeach; ?>
         </select>
 
         <?php if (!empty($subTeams)): ?>
-          <select class="select-dropdown" id="analyticsSubTeamSelect" onchange="var boardEl=document.getElementById('analyticsBoardSelect'); var tf=boardEl ? (boardEl.dataset.timeframe || '<?= $timeframe ?>') : '<?= $timeframe ?>'; window.location.href='analytics.php?project_id=<?= $projectId ?>&timeframe=' + tf + '&sub_team=' + this.value">
-            <option value="all" <?= $subTeamFilter === 'all' ? 'selected' : '' ?>><?= $isPm ? 'All Sub-Teams' : 'My Authorized Tracks' ?></option>
-            <option value="general" <?= $subTeamFilter === 'general' ? 'selected' : '' ?>>General (Shared)</option>
+          <?php
+            $allStLabel = 'My Authorized Tracks';
+            if ($isPm) {
+                $allStLabel = 'All Sub-Teams';
+            }
+            $allStSel = '';
+            $genStSel = '';
+            if ($subTeamFilter === 'all') {
+                $allStSel = 'selected';
+            } elseif ($subTeamFilter === 'general') {
+                $genStSel = 'selected';
+            }
+          ?>
+          <select class="select-dropdown" id="analyticsSubTeamSelect" onchange="AnalyticsView.changeFilters()">
+            <option value="all" <?= $allStSel ?>><?= $allStLabel ?></option>
+            <option value="general" <?= $genStSel ?>>General (Shared)</option>
             <?php foreach ($subTeams as $st):
               $stId = (int)$st['id'];
               if (!canUserAccessSubTeam($roleCtx, $stId)) {
                   continue;
               }
+              $stOptSel = '';
+              if ((string)$subTeamFilter === (string)$stId) {
+                  $stOptSel = 'selected';
+              }
             ?>
-              <option value="<?= $stId ?>" <?= (string)$subTeamFilter === (string)$stId ? 'selected' : '' ?>><?= e($st['name']) ?></option>
+              <option value="<?= $stId ?>" <?= $stOptSel ?>><?= e($st['name']) ?></option>
             <?php endforeach; ?>
           </select>
         <?php endif; ?>
@@ -555,6 +647,48 @@ include __DIR__ . '/includes/header.php';
       </div>
     </section>
 
+    <?php
+      $cycleBadgeText = 'Awaiting first completion';
+      if ($k['completed_cards'] > 0) {
+          $cycleBadgeText = 'Measured from live cards';
+      }
+      if ($isOverWip) {
+          $wipColor = '#d9534f';
+          $wipStatusText = 'Over WIP Limit';
+      } else {
+          $wipColor = '#eeaf48';
+          $wipStatusText = '&check; Optimal WIP';
+      }
+      if ($k['blocked_alerts'] > 0) {
+          $blockedDotColor = '#d9534f';
+          $blockedBadgeColor = '#d9534f';
+          $blockedBadgeText = 'Attention Required';
+      } else {
+          $blockedDotColor = '#5ca980';
+          $blockedBadgeColor = '#235c47';
+          $blockedBadgeText = '&check; All Dependencies Clear';
+      }
+      $alertsWord = 'alerts';
+      if ((int)$k['blocked_alerts'] === 1) {
+          $alertsWord = 'alert';
+      }
+      $blockedSubText = 'Zero stalled or warning cards in sprint';
+      if ($flaggedCard) {
+          $blockedSubText = $flaggedCard['title'];
+      }
+      $tabClasses = ['burndown' => 'tab-btn', 'cfd' => 'tab-btn', 'aging' => 'tab-btn', 'workload' => 'tab-btn'];
+      if (isset($tabClasses[$initialTab])) {
+          $tabClasses[$initialTab] = 'tab-btn active';
+      }
+      $tfClasses = [7 => 'time-btn', 14 => 'time-btn', 30 => 'time-btn'];
+      if (isset($tfClasses[$timeframe])) {
+          $tfClasses[$timeframe] = 'time-btn active';
+      }
+      $paneStyles = ['burndown' => 'style="display:none;"', 'cfd' => 'style="display:none;"', 'aging' => 'style="display:none;"', 'workload' => 'style="display:none;"'];
+      if (isset($paneStyles[$initialTab])) {
+          $paneStyles[$initialTab] = '';
+      }
+    ?>
     <!-- Executive KPI Ribbon -->
     <section class="kpi-grid">
       <div class="kpi-card">
@@ -567,45 +701,45 @@ include __DIR__ . '/includes/header.php';
       <div class="kpi-card">
         <div class="kpi-top"><span>Avg Cycle Time</span><span class="kpi-dot" style="background:#5795d6;"></span></div>
         <div class="kpi-val" id="kpiCycleTimeVal"><?= number_format((float)$k['avg_cycle_time'], 1) ?> <small class="text-muted" style="font-size:16px; font-weight:600;">days</small></div>
-        <div class="kpi-badge"><span><?= $k['completed_cards'] > 0 ? 'Measured from live cards' : 'Awaiting first completion' ?></span></div>
+        <div class="kpi-badge"><span><?= $cycleBadgeText ?></span></div>
         <div class="kpi-sub">From &lsquo;In Progress&rsquo; to &lsquo;Done&rsquo;</div>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-top"><span>Active WIP Saturation</span><span class="kpi-dot" style="background:<?= $isOverWip ? '#d9534f' : '#eeaf48' ?>;"></span></div>
+        <div class="kpi-top"><span>Active WIP Saturation</span><span class="kpi-dot" style="background:<?= $wipColor ?>;"></span></div>
         <div class="kpi-val" id="kpiWipVal"><?= (int)$k['active_wip'] ?> <small class="text-muted" style="font-size:16px; font-weight:600;">notes</small></div>
-        <div class="kpi-badge" style="color:<?= $isOverWip ? '#d9534f' : '#eeaf48' ?>;"><span><?= $isOverWip ? 'Over WIP Limit' : '&check; Optimal WIP' ?> (Limit: <?= (int)$k['wip_limit'] ?>)</span></div>
+        <div class="kpi-badge" style="color:<?= $wipColor ?>;"><span><?= $wipStatusText ?> (Limit: <?= (int)$k['wip_limit'] ?>)</span></div>
         <div class="kpi-sub">Prevents multitasking bottlenecks</div>
       </div>
 
       <div class="kpi-card sticky-kpi">
-        <div class="kpi-top"><span>Blocked &amp; Escalated</span><span class="kpi-dot" id="kpiBlockedDot" style="background:<?= $k['blocked_alerts'] > 0 ? '#d9534f' : '#5ca980' ?>;"></span></div>
-        <div class="kpi-val" id="kpiBlockedVal"><?= (int)$k['blocked_alerts'] ?> <small style="font-size:16px; font-weight:700;"><?= (int)$k['blocked_alerts'] === 1 ? 'alert' : 'alerts' ?></small></div>
-        <div class="kpi-badge" id="kpiBlockedBadge" style="color:<?= $k['blocked_alerts'] > 0 ? '#d9534f' : '#235c47' ?>;"><span><?= $k['blocked_alerts'] > 0 ? 'Attention Required' : '&check; All Dependencies Clear' ?></span></div>
-        <div class="kpi-sub" id="kpiBlockedSub"><?= $flaggedCard ? e($flaggedCard['title']) : 'Zero stalled or warning cards in sprint' ?></div>
+        <div class="kpi-top"><span>Blocked &amp; Escalated</span><span class="kpi-dot" id="kpiBlockedDot" style="background:<?= $blockedDotColor ?>;"></span></div>
+        <div class="kpi-val" id="kpiBlockedVal"><?= (int)$k['blocked_alerts'] ?> <small style="font-size:16px; font-weight:700;"><?= $alertsWord ?></small></div>
+        <div class="kpi-badge" id="kpiBlockedBadge" style="color:<?= $blockedBadgeColor ?>;"><span><?= $blockedBadgeText ?></span></div>
+        <div class="kpi-sub" id="kpiBlockedSub"><?= e($blockedSubText) ?></div>
       </div>
     </section>
 
     <!-- Tabs & Timeframe Switcher -->
     <section class="tabs-bar">
       <div class="tabs-group">
-        <button type="button" class="tab-btn <?= $initialTab === 'burndown' ? 'active' : '' ?>" data-tab="burndown" onclick="AnalyticsView.switchTab('burndown')">📈 Sprint Burndown &amp; Velocity</button>
-        <button type="button" class="tab-btn <?= $initialTab === 'cfd' ? 'active' : '' ?>" data-tab="cfd" onclick="AnalyticsView.switchTab('cfd')">🌊 Cumulative Flow (CFD)</button>
-        <button type="button" class="tab-btn <?= $initialTab === 'aging' ? 'active' : '' ?>" data-tab="aging" onclick="AnalyticsView.switchTab('aging')">⏱️ Card Aging &amp; Anti-Starvation</button>
-        <button type="button" class="tab-btn <?= $initialTab === 'workload' ? 'active' : '' ?>" data-tab="workload" onclick="AnalyticsView.switchTab('workload')">👥 Team Workload &amp; Allocation</button>
+        <button type="button" class="<?= $tabClasses['burndown'] ?>" data-tab="burndown" onclick="AnalyticsView.switchTab('burndown')">📈 Sprint Burndown &amp; Velocity</button>
+        <button type="button" class="<?= $tabClasses['cfd'] ?>" data-tab="cfd" onclick="AnalyticsView.switchTab('cfd')">🌊 Cumulative Flow (CFD)</button>
+        <button type="button" class="<?= $tabClasses['aging'] ?>" data-tab="aging" onclick="AnalyticsView.switchTab('aging')">⏱️ Card Aging &amp; Anti-Starvation</button>
+        <button type="button" class="<?= $tabClasses['workload'] ?>" data-tab="workload" onclick="AnalyticsView.switchTab('workload')">👥 Team Workload &amp; Allocation</button>
       </div>
 
       <div class="time-group">
         <span class="text-muted" style="font-size:11px; font-weight:700; margin-right:4px;">Timeframe:</span>
-        <button type="button" class="time-btn <?= $timeframe === 7 ? 'active' : '' ?>" data-timeframe="7" onclick="AnalyticsView.switchTimeframe(7)">7D</button>
-        <button type="button" class="time-btn <?= $timeframe === 14 ? 'active' : '' ?>" data-timeframe="14" onclick="AnalyticsView.switchTimeframe(14)">14D Sprint</button>
-        <button type="button" class="time-btn <?= $timeframe === 30 ? 'active' : '' ?>" data-timeframe="30" onclick="AnalyticsView.switchTimeframe(30)">All</button>
+        <button type="button" class="<?= $tfClasses[7] ?>" data-timeframe="7" onclick="AnalyticsView.switchTimeframe(7)">7D</button>
+        <button type="button" class="<?= $tfClasses[14] ?>" data-timeframe="14" onclick="AnalyticsView.switchTimeframe(14)">14D Sprint</button>
+        <button type="button" class="<?= $tfClasses[30] ?>" data-timeframe="30" onclick="AnalyticsView.switchTimeframe(30)">All</button>
       </div>
     </section>
 
     <div id="analyticsTabContainer">
       <!-- Tab 1: Burndown -->
-      <div class="analytics-tab-pane" id="tabPane-burndown" <?= $initialTab !== 'burndown' ? 'style="display:none;"' : '' ?>>
+      <div class="analytics-tab-pane" id="tabPane-burndown" <?= $paneStyles['burndown'] ?>>
         <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
@@ -677,11 +811,17 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <!-- Tab 2: CFD -->
-      <div class="analytics-tab-pane" id="tabPane-cfd" <?= $initialTab !== 'cfd' ? 'style="display:none;"' : '' ?>>
+      <?php
+        $cfdStatusLabel = 'Stable Pipeline Flow';
+        if ($isOverWip) {
+            $cfdStatusLabel = 'WIP Bottleneck Alert';
+        }
+      ?>
+      <div class="analytics-tab-pane" id="tabPane-cfd" <?= $paneStyles['cfd'] ?>>
         <div class="panel-card">
           <div class="panel-header">
             <div>
-              <h3><span>Cumulative Flow Diagram (CFD)</span> <span class="role-tier-pill tier-pm"><?= !$isOverWip ? 'Stable Pipeline Flow' : 'WIP Bottleneck Alert' ?></span></h3>
+              <h3><span>Cumulative Flow Diagram (CFD)</span> <span class="role-tier-pill tier-pm"><?= $cfdStatusLabel ?></span></h3>
               <p id="cfdSubtitle">Work accumulation across columns derived from live database timestamps</p>
             </div>
           </div>
@@ -695,12 +835,28 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <!-- Tab 3: Card Aging -->
-      <div class="analytics-tab-pane" id="tabPane-aging" <?= $initialTab !== 'aging' ? 'style="display:none;"' : '' ?>>
+      <?php
+        if ($blockedAlerts > 0) {
+            $agingPillClass = 'role-tier-pill tier-leader';
+            $agingPillText = "{$blockedAlerts} Note(s) Needing Attention";
+        } else {
+            $agingPillClass = 'role-tier-pill tier-pm';
+            $agingPillText = 'All WIP Tasks Fresh';
+        }
+        if ($flaggedCard) {
+            $antiStarveColor = '#d9534f';
+            $antiStarveLabel = '⚠️ Anti-Starvation Trigger';
+        } else {
+            $antiStarveColor = '#235c47';
+            $antiStarveLabel = '✓ Anti-Starvation Clear';
+        }
+      ?>
+      <div class="analytics-tab-pane" id="tabPane-aging" <?= $paneStyles['aging'] ?>>
         <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h3><span>WIP Card Aging Distribution</span> <span id="agingStatusBadge" class="role-tier-pill <?= $blockedAlerts > 0 ? 'tier-leader' : 'tier-pm' ?>"><?= $blockedAlerts > 0 ? "{$blockedAlerts} Note(s) Needing Attention" : 'All WIP Tasks Fresh' ?></span></h3>
+                <h3><span>WIP Card Aging Distribution</span> <span id="agingStatusBadge" class="<?= $agingPillClass ?>"><?= $agingPillText ?></span></h3>
                 <p>Days active sticky notes have remained in progress or review without updates</p>
               </div>
               <div class="text-muted" style="font-size:12px; font-weight:700;">Escalation Threshold: <b>7 Days Idle / 50% Lock</b></div>
@@ -710,7 +866,7 @@ include __DIR__ . '/includes/header.php';
 
           <div class="side-stack">
             <div class="widget-card">
-              <div class="widget-header"><span style="color:<?= $flaggedCard ? '#d9534f' : '#235c47' ?>;"><?= $flaggedCard ? '⚠️ Anti-Starvation Trigger' : '✓ Anti-Starvation Clear' ?></span></div>
+              <div class="widget-header"><span style="color:<?= $antiStarveColor ?>;"><?= $antiStarveLabel ?></span></div>
               <?php if ($flaggedCard): ?>
                 <div class="note-box note-yellow" style="padding:14px;">
                   <div style="display:flex; justify-content:space-between; font-size:10px; font-weight:800; text-transform:uppercase;">
@@ -750,7 +906,13 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <!-- Tab 4: Workload -->
-      <div class="analytics-tab-pane" id="tabPane-workload" <?= $initialTab !== 'workload' ? 'style="display:none;"' : '' ?>>
+      <?php
+        $memberWord = 'Members';
+        if (count($rosterRows) === 1) {
+            $memberWord = 'Member';
+        }
+      ?>
+      <div class="analytics-tab-pane" id="tabPane-workload" <?= $paneStyles['workload'] ?>>
         <div class="analytics-content-grid">
           <div class="panel-card">
             <div class="panel-header">
@@ -764,13 +926,22 @@ include __DIR__ . '/includes/header.php';
 
           <div class="side-stack">
             <div class="widget-card">
-              <div class="widget-header"><span>Roster Throughput</span><span class="text-muted" style="font-size:11px;"><?= count($rosterRows) ?> <?= count($rosterRows) === 1 ? 'Member' : 'Members' ?></span></div>
+              <div class="widget-header"><span>Roster Throughput</span><span class="text-muted" style="font-size:11px;"><?= count($rosterRows) ?> <?= $memberWord ?></span></div>
               <?php if (!empty($rosterRows)): ?>
-                <?php foreach ($rosterRows as $idx => $mr): ?>
-                  <div class="roster-row" <?= ($idx === count($rosterRows) - 1) ? 'style="margin-bottom:0;"' : '' ?>>
+                <?php foreach ($rosterRows as $idx => $mr):
+                  $rowMarginStyle = '';
+                  if ($idx === count($rosterRows) - 1) {
+                      $rowMarginStyle = 'style="margin-bottom:0;"';
+                  }
+                  $pendingTag = '';
+                  if ($mr['status'] === 'pending') {
+                      $pendingTag = ' (Pending Invite)';
+                  }
+                ?>
+                  <div class="roster-row" <?= $rowMarginStyle ?>>
                     <div>
                       <strong><?= e($mr['name']) ?></strong>
-                      <div class="text-muted" style="font-size:10px;"><?= e($mr['role']) ?><?= ($mr['status'] === 'pending') ? ' (Pending Invite)' : '' ?></div>
+                      <div class="text-muted" style="font-size:10px;"><?= e($mr['role']) ?><?= $pendingTag ?></div>
                     </div>
                     <div style="text-align:right;">
                       <span class="text-primary" style="font-weight:800;"><?= (int)$mr['active'] ?> Active</span>

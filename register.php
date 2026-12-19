@@ -6,10 +6,18 @@
 
 require_once __DIR__ . '/config/database.php';
 
-$joinId = isset($_GET['join']) ? (int)$_GET['join'] : (int)($_POST['join'] ?? 0);
+$joinId = 0;
+if (isset($_GET['join'])) {
+    $joinId = (int)$_GET['join'];
+} elseif (isset($_POST['join'])) {
+    $joinId = (int)$_POST['join'];
+}
 
 if (getAuthUser()) {
-    redirect($joinId > 0 ? "invitation_review.php?join={$joinId}" : 'dashboard.php');
+    if ($joinId > 0) {
+        redirect("invitation_review.php?join={$joinId}");
+    }
+    redirect('dashboard.php');
 }
 
 $pdo = getDbConnection();
@@ -60,7 +68,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
 
             setFlash('Account created successfully! Welcome to StickyFlow.', 'success');
-            redirect($joinId > 0 ? "invitation_review.php?join={$joinId}" : 'dashboard.php');
+            if ($joinId > 0) {
+                redirect("invitation_review.php?join={$joinId}");
+            }
+            redirect('dashboard.php');
         }
     }
 }
@@ -76,7 +87,7 @@ include __DIR__ . '/includes/header.php';
   <section class="auth-panel">
     <div class="auth-mobile-top">
       <a href="login.php" class="brand">
-        <div class="brand-mark"><span></span><span></span><span></span></div>
+        <div class="brand-mark"><span class="brand-note-1"></span><span class="brand-note-2"></span><span class="brand-note-3"></span></div>
         <div>
           <h1>StickyFlow</h1>
           <p>Ideas into action</p>
@@ -97,11 +108,17 @@ include __DIR__ . '/includes/header.php';
         <p id="authFormSub">Start organizing your ideas in just a few seconds.</p>
       </div>
 
+      <?php
+        $joinQuery = '';
+        if ($joinId > 0) {
+            $joinQuery = '?join=' . $joinId;
+        }
+      ?>
       <div class="auth-tabs">
-        <a href="login.php<?= $joinId ? '?join=' . $joinId : '' ?>" style="display:contents;">
+        <a href="login.php<?= $joinQuery ?>" style="display:contents;">
           <button type="button" id="authTabLogin">Sign in</button>
         </a>
-        <a href="register.php<?= $joinId ? '?join=' . $joinId : '' ?>" style="display:contents;">
+        <a href="register.php<?= $joinQuery ?>" style="display:contents;">
           <button type="button" class="active" id="authTabRegister">Create account</button>
         </a>
       </div>
@@ -115,7 +132,7 @@ include __DIR__ . '/includes/header.php';
         <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
 
         <label id="authNameGroup">
-          <span>Full name</span>
+          <span class="auth-field-label">Full name</span>
           <div class="auth-input">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
             <input type="text" name="name" id="authName" value="<?= e($nameVal) ?>" placeholder="Alex Morgan" autocomplete="name" required>
@@ -123,7 +140,7 @@ include __DIR__ . '/includes/header.php';
         </label>
 
         <label>
-          <span>Email address</span>
+          <span class="auth-field-label">Email address</span>
           <div class="auth-input">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
             <input type="email" name="email" id="authEmail" value="<?= e($emailVal) ?>" placeholder="alex@stickyflow.dev" autocomplete="email" required>
@@ -131,11 +148,11 @@ include __DIR__ . '/includes/header.php';
         </label>
 
         <label>
-          <span>Password</span>
+          <span class="auth-field-label">Password</span>
           <div class="auth-input">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
             <input type="password" name="password" id="authPassword" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" required>
-            <button type="button" id="togglePwdBtn" onclick="toggleRegPwd('authPassword', this)" aria-label="Show password">
+            <button type="button" id="togglePwdBtn" onclick="StickyTheme.togglePassword('authPassword', this)" aria-label="Show password">
               <svg class="pwd-eye" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
               <svg class="pwd-eye-off" style="display:none;" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18M10.5 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a15 15 0 0 1-2.1 2.7M6.2 6.2C3.8 7.8 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 3.1-.5M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
             </button>
@@ -158,26 +175,10 @@ include __DIR__ . '/includes/header.php';
 
       <p class="auth-switch">
         Already have an account?
-        <a href="login.php<?= $joinId ? '?join=' . $joinId : '' ?>"><button type="button">Sign in</button></a>
+        <a href="login.php<?= $joinQuery ?>"><button type="button">Sign in</button></a>
       </p>
     </div>
   </section>
 </main>
-
-<script>
-  function toggleRegPwd(id, btn) {
-    var input = document.getElementById(id);
-    if (!input) return;
-    var showing = input.type === 'text';
-    input.type = showing ? 'password' : 'text';
-    btn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
-    var eye = btn.querySelector('.pwd-eye');
-    var eyeOff = btn.querySelector('.pwd-eye-off');
-    if (eye && eyeOff) {
-      eye.style.display = showing ? 'block' : 'none';
-      eyeOff.style.display = showing ? 'none' : 'block';
-    }
-  }
-</script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>
