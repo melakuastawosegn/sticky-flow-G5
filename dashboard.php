@@ -94,21 +94,70 @@ $projects = $stmt->fetchAll();
 $savedProjects = $projects;
 
 $totalProjects = count($projects);
-$stmtTasks = $pdo->prepare("
-    SELECT COUNT(*) FROM `task_cards` WHERE `project_id` IN (
-        SELECT id FROM `projects` WHERE manager_id = ? OR id IN (
-            SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
-        )
-    )
-");
-$stmtTasks->execute([$userId, $userEmail]);
-$totalTasks = (int)$stmtTasks->fetchColumn();
+$totalTasks = 0;
+$projectIds = [];
+foreach ($projects as $p) {
+    $totalTasks += (int)($p['task_count'] ?? 0);
+    $projectIds[] = (int)$p['id'];
+}
 
-// Compute concise role badge per project (PM vs Sub-Team Leader vs Sub-Team Member)
+// Compute concise role badge per project in 2 batched queries (avoids N+1 queries)
+$ledTeamsByProject = [];
+$assignedTeamByProject = [];
+if (!empty($projectIds)) {
+    $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
+
+    $stmtLed = $pdo->prepare("
+        SELECT `project_id`, `name`
+        FROM `sub_teams`
+        WHERE `project_id` IN ({$placeholders}) AND `leader_user_id` = ?
+        ORDER BY `id` ASC
+    ");
+    $ledParams = array_merge($projectIds, [$userId]);
+    $stmtLed->execute($ledParams);
+    foreach ($stmtLed->fetchAll() as $row) {
+        $pid = (int)$row['project_id'];
+        if (!isset($ledTeamsByProject[$pid])) {
+            $ledTeamsByProject[$pid] = [];
+        }
+        $ledTeamsByProject[$pid][] = $row['name'];
+    }
+
+    $stmtAssign = $pdo->prepare("
+        SELECT pm.project_id, st.name AS sub_team_name
+        FROM `project_members` pm
+        LEFT JOIN `sub_teams` st ON st.id = pm.sub_team_id
+        WHERE pm.project_id IN ({$placeholders})
+          AND (pm.user_id = ? OR LOWER(pm.email) = LOWER(?))
+          AND pm.status = 'active'
+    ");
+    $assignParams = array_merge($projectIds, [$userId, $userEmail]);
+    $stmtAssign->execute($assignParams);
+    foreach ($stmtAssign->fetchAll() as $row) {
+        $pid = (int)$row['project_id'];
+        if (!isset($assignedTeamByProject[$pid]) && !empty($row['sub_team_name'])) {
+            $assignedTeamByProject[$pid] = $row['sub_team_name'];
+        }
+    }
+}
+
 $userRoleBadges = [];
 foreach ($projects as $p) {
-    $ctx = getProjectRoleContext($pdo, $p, $user);
-    $userRoleBadges[(int)$p['id']] = $ctx;
+    $pid = (int)$p['id'];
+    if ((int)$p['manager_id'] === $userId) {
+        $tier = 'pm';
+        $badge = 'Project Manager';
+    } elseif (!empty($ledTeamsByProject[$pid])) {
+        $tier = 'leader';
+        $badge = implode(' & ', $ledTeamsByProject[$pid]) . ' Leader';
+    } elseif (!empty($assignedTeamByProject[$pid])) {
+        $tier = 'member';
+        $badge = $assignedTeamByProject[$pid] . ' Member';
+    } else {
+        $tier = 'member';
+        $badge = 'General Member';
+    }
+    $userRoleBadges[$pid] = ['tier' => $tier, 'badge' => $badge];
 }
 
 $pageTitle = 'StickyFlow — Workspace';

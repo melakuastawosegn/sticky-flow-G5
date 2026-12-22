@@ -34,7 +34,9 @@ if ($currentUser && !$hideTopbar) {
   <meta name="csrf-token" content="<?= csrfToken() ?>" />
   <title><?= $pageTitle ?></title>
   <link rel="icon" type="image/png" href="favicon.png" />
-  <script src="assets/js/vendor/chart.umd.min.js"></script>
+  <?php if ($activePage === 'analytics'): ?>
+    <script src="assets/js/vendor/chart.umd.min.js"></script>
+  <?php endif; ?>
   <link rel="stylesheet" href="assets/css/style.css" />
 </head>
 <body>

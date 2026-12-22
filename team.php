@@ -2,6 +2,7 @@
 // StickyFlow Team Directory, Custom Sub-Teams & Role-Based Leadership
 
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/mail_helper.php';
 
 $pdo = getDbConnection();
 $user = requireAuth();

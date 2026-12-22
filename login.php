@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/mail_helper.php';
 
 $inviteId = 0;
 if (isset($_GET['invite'])) {
@@ -36,7 +37,6 @@ if (getAuthUser()) {
 }
 
 $pdo = getDbConnection();
-ensureEmailAuthSchema($pdo);
 $errorMsg = '';
 $recoveryNotice = '';
 $localResetLink = '';
