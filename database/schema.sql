@@ -1,8 +1,3 @@
--- StickyFlow Database Schema
--- Aligned with SRS v1.2 (Appendix B: Core Data Entities & Relationships)
-
-CREATE DATABASE IF NOT EXISTS `stickyflow` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE `stickyflow`;
 
 -- 1. Users Entity (FR-001, FR-002, FR-003)
 CREATE TABLE IF NOT EXISTS `users` (
@@ -11,6 +6,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `email` VARCHAR(150) NOT NULL UNIQUE,
   `password_hash` VARCHAR(255) NOT NULL,
   `avatar_color` VARCHAR(20) DEFAULT '#235c47',
+  `email_verified_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -177,4 +173,17 @@ CREATE TABLE IF NOT EXISTS `password_resets` (
   INDEX (`token_hash`),
   INDEX (`email`),
   FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 11. Pending Email Verifications (6-Digit OTP Signup Auth)
+CREATE TABLE IF NOT EXISTS `email_verifications` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `name` VARCHAR(100) NOT NULL,
+  `email` VARCHAR(150) NOT NULL UNIQUE,
+  `password_hash` VARCHAR(255) NOT NULL,
+  `avatar_color` VARCHAR(20) DEFAULT '#235c47',
+  `otp_hash` VARCHAR(64) NOT NULL,
+  `expires_at` DATETIME NOT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX (`email`)
 ) ENGINE=InnoDB;

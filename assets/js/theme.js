@@ -73,10 +73,49 @@ function showToast(message, isError) {
   }, 3200);
 }
 
+function getNotifDismissKey(dropdown) {
+  var userId = '0';
+  var unread = '0';
+  if (dropdown && dropdown.dataset) {
+    if (dropdown.dataset.userId) {
+      userId = dropdown.dataset.userId;
+    }
+    if (dropdown.dataset.unreadCount) {
+      unread = dropdown.dataset.unreadCount;
+    }
+  }
+  return 'stickyflow-notif-dismissed-' + userId + '-' + unread;
+}
+
+function clearNotifDismissals() {
+  try {
+    var keysToRemove = [];
+    for (var i = 0; i < sessionStorage.length; i++) {
+      var k = sessionStorage.key(i);
+      if (k && k.indexOf('stickyflow-notif-dismissed-') === 0) {
+        keysToRemove.push(k);
+      }
+    }
+    for (var j = 0; j < keysToRemove.length; j++) {
+      sessionStorage.removeItem(keysToRemove[j]);
+    }
+  } catch (err) {
+    // Ignore storage access errors in restricted environments
+  }
+}
+
 function closeNotifDropdown() {
   var dropdown = document.getElementById('bellDropdown');
   if (dropdown) {
     dropdown.style.display = 'none';
+    var unread = Number(dropdown.dataset.unreadCount || '0');
+    if (unread > 0) {
+      try {
+        sessionStorage.setItem(getNotifDismissKey(dropdown), '1');
+      } catch (err) {
+        // Ignore storage error
+      }
+    }
   }
 }
 
@@ -141,21 +180,52 @@ function initStickyTheme() {
     buttons[i].addEventListener('click', toggleTheme);
   }
 
+  var loginForm = document.getElementById('loginForm');
+  if (loginForm) {
+    loginForm.addEventListener('submit', clearNotifDismissals);
+  }
+  var signOutBtn = document.getElementById('signOutBtn');
+  if (signOutBtn) {
+    signOutBtn.addEventListener('click', clearNotifDismissals);
+  }
+
   var bellBtn = document.getElementById('bellBtn');
   var bellDropdown = document.getElementById('bellDropdown');
   if (bellBtn && bellDropdown) {
+    var unreadCount = Number(bellDropdown.dataset.unreadCount || '0');
+    var activePage = '';
+    if (bellDropdown.dataset && bellDropdown.dataset.activePage) {
+      activePage = bellDropdown.dataset.activePage;
+    }
+    if (unreadCount > 0 && activePage !== 'review') {
+      var dismissed = null;
+      try {
+        dismissed = sessionStorage.getItem(getNotifDismissKey(bellDropdown));
+      } catch (err) {
+        dismissed = null;
+      }
+      if (!dismissed) {
+        bellDropdown.style.display = 'block';
+      }
+    }
+
     bellBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       if (bellDropdown.style.display === 'block') {
-        bellDropdown.style.display = 'none';
+        closeNotifDropdown();
       } else {
+        try {
+          sessionStorage.removeItem(getNotifDismissKey(bellDropdown));
+        } catch (err) {
+          // Ignore storage error
+        }
         bellDropdown.style.display = 'block';
       }
     });
 
     document.addEventListener('click', function (e) {
-      if (!bellDropdown.contains(e.target) && !bellBtn.contains(e.target)) {
-        bellDropdown.style.display = 'none';
+      if (bellDropdown.style.display === 'block' && !bellDropdown.contains(e.target) && !bellBtn.contains(e.target)) {
+        closeNotifDropdown();
       }
     });
   }

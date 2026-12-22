@@ -52,7 +52,7 @@
       <div class="preview-note preview-blue">
         <small>50% WIP LOCK</small>
         <strong>Build board interactions</strong>
-        <p>Locked by Sarah Chen &bull; 4.8h / 5h limit</p>
+        <p>Locked by Assignee &bull; 4.8h / 5h limit</p>
         <div><i></i><i></i></div>
       </div>
     </div>

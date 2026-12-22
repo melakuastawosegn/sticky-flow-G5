@@ -7,6 +7,13 @@
 
 require_once __DIR__ . '/config/database.php';
 
+$inviteId = 0;
+if (isset($_GET['invite'])) {
+    $inviteId = (int)$_GET['invite'];
+} elseif (isset($_POST['invite'])) {
+    $inviteId = (int)$_POST['invite'];
+}
+
 $joinId = 0;
 if (isset($_GET['join'])) {
     $joinId = (int)$_GET['join'];
@@ -16,6 +23,9 @@ if (isset($_GET['join'])) {
 $redirectTarget = trim($_GET['redirect'] ?? ($_POST['redirect'] ?? ''));
 
 if (getAuthUser()) {
+    if ($inviteId > 0) {
+        redirect("invitation_review.php?id={$inviteId}");
+    }
     if ($joinId > 0) {
         redirect("invitation_review.php?join={$joinId}");
     }
@@ -26,6 +36,7 @@ if (getAuthUser()) {
 }
 
 $pdo = getDbConnection();
+ensureEmailAuthSchema($pdo);
 $errorMsg = '';
 $recoveryNotice = '';
 $localResetLink = '';
@@ -65,10 +76,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'requested_at' => time(),
             ];
 
-            $stmtLookup = $pdo->prepare("SELECT `id`, `email` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
+            $stmtLookup = $pdo->prepare("SELECT `id`, `name`, `email` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
             $stmtLookup->execute([$normalizedEmail]);
             $targetUser = $stmtLookup->fetch();
 
+            $resetEmailSent = false;
+            $resetEmailFailed = '';
             if ($targetUser) {
                 $rawToken = bin2hex(random_bytes(24));
                 $tokenHash = hash('sha256', $rawToken);
@@ -76,11 +89,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ->execute([(int)$targetUser['id']]);
                 $pdo->prepare("INSERT INTO `password_resets` (`user_id`, `email`, `token_hash`, `expires_at`) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))")
                     ->execute([(int)$targetUser['id'], $targetUser['email'], $tokenHash]);
-                $localResetLink = 'login.php?reset_token=' . urlencode($rawToken);
+
+                $resetUrl = appUrl('login.php?reset_token=' . urlencode($rawToken));
+                $mailRes = sendPasswordResetEmail($targetUser['email'], $targetUser['name'], $resetUrl);
+                if ($mailRes['ok']) {
+                    $resetEmailSent = true;
+                } elseif (!$mailRes['configured']) {
+                    $localResetLink = 'login.php?reset_token=' . urlencode($rawToken);
+                } else {
+                    $resetEmailFailed = $mailRes['error'];
+                }
             }
 
-            $recoveryNotice = "If an account exists for {$recoveryEmail}, password recovery instructions have been dispatched.";
-            setFlash($recoveryNotice, 'success');
+            if ($resetEmailFailed !== '') {
+                http_response_code(500);
+                $errorMsg = 'Could not send password reset email via Brevo: ' . htmlspecialchars($resetEmailFailed, ENT_QUOTES, 'UTF-8');
+            } elseif ($resetEmailSent) {
+                $recoveryNotice = "Password reset email sent to {$recoveryEmail}! Click the Reset Password button in your email to continue.";
+                setFlash($recoveryNotice, 'success');
+            } else {
+                $recoveryNotice = "If an account exists for {$recoveryEmail}, password recovery instructions have been dispatched.";
+                setFlash($recoveryNotice, 'success');
+            }
         }
     } elseif ($action === 'reset_password') {
         $newPassword = $_POST['new_password'] ?? '';
@@ -116,13 +146,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             http_response_code(400);
             $errorMsg = 'Email and password are required.';
         } else {
-            $stmt = $pdo->prepare("SELECT `id`, `name`, `email`, `password_hash`, `avatar_color` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
+            $stmt = $pdo->prepare("SELECT `id`, `name`, `email`, `password_hash`, `avatar_color`, `email_verified_at` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1");
             $stmt->execute([strtolower($email)]);
             $user = $stmt->fetch();
 
             if (!$user || !password_verify($password, $user['password_hash'])) {
                 http_response_code(401);
                 $errorMsg = 'Invalid email address or password.';
+            } elseif (empty($user['email_verified_at'])) {
+                http_response_code(403);
+                $errorMsg = 'Please verify your email address via the 6-digit OTP on Create Account before signing in.';
             } else {
                 session_regenerate_id(true);
                 unset($_SESSION['stickyflow_csrf']);
@@ -144,6 +177,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'avatar_color' => $user['avatar_color'],
                 ];
                 setFlash('Signed in successfully!', 'success');
+                if ($inviteId > 0) {
+                    redirect("invitation_review.php?id={$inviteId}");
+                }
                 if ($joinId > 0) {
                     redirect("invitation_review.php?join={$joinId}");
                 }
@@ -190,31 +226,38 @@ include __DIR__ . '/includes/header.php';
       </div>
 
       <?php
-        $joinQuery = '';
+        $authQuery = '';
+        $queryParts = [];
+        if ($inviteId > 0) {
+            $queryParts[] = 'invite=' . $inviteId;
+        }
         if ($joinId > 0) {
-            $joinQuery = '?join=' . $joinId;
+            $queryParts[] = 'join=' . $joinId;
+        }
+        if (!empty($queryParts)) {
+            $authQuery = '?' . implode('&', $queryParts);
         }
       ?>
       <div class="auth-tabs">
-        <a href="login.php<?= $joinQuery ?>" style="display:contents;">
+        <a href="login.php<?= $authQuery ?>" style="display:contents;">
           <button type="button" class="active" id="authTabLogin">Sign in</button>
         </a>
-        <a href="register.php<?= $joinQuery ?>" style="display:contents;">
+        <a href="register.php<?= $authQuery ?>" style="display:contents;">
           <button type="button" id="authTabRegister">Create account</button>
         </a>
       </div>
 
       <?php if ($errorMsg): ?>
-        <div class="auth-alert error" role="alert"><?= e($errorMsg) ?></div>
+        <div class="auth-alert error" role="alert"><?= $errorMsg ?></div>
       <?php endif; ?>
 
       <?php if ($recoveryNotice): ?>
         <div class="auth-alert info" id="forgotPwdStatusBox" role="status">
-          <div><?= e($recoveryNotice) ?></div>
+          <div><?= $recoveryNotice ?></div>
           <?php if ($localResetLink): ?>
             <div style="margin-top:8px;padding-top:8px;border-top:1px dashed currentColor;font-size:12px;">
               <strong>XAMPP Local Preview:</strong>
-              <a href="<?= e($localResetLink) ?>" id="resetPasswordNowLink" style="color:inherit;text-decoration:underline;font-weight:700;">Set New Password Now &rarr;</a>
+              <a href="<?= $localResetLink ?>" id="resetPasswordNowLink" style="color:inherit;text-decoration:underline;font-weight:700;">Set New Password Now &rarr;</a>
             </div>
           <?php endif; ?>
         </div>
@@ -224,9 +267,9 @@ include __DIR__ . '/includes/header.php';
         <form method="POST" action="login.php" class="auth-form" id="resetPasswordForm">
           <?= csrfField() ?>
           <input type="hidden" name="action" value="reset_password">
-          <input type="hidden" name="reset_token" value="<?= e($resetToken) ?>">
+          <input type="hidden" name="reset_token" value="<?= $resetToken ?>">
           <div class="auth-alert info" style="margin-bottom:4px;">
-            Resetting password for <strong><?= e($resetTokenRecord['email']) ?></strong>
+            Resetting password for <strong><?= $resetTokenRecord['email'] ?></strong>
           </div>
           <label>
             <span class="auth-field-label">New password</span>
@@ -254,14 +297,15 @@ include __DIR__ . '/includes/header.php';
       <form method="POST" action="login.php" class="auth-form" id="authForm">
         <?= csrfField() ?>
         <input type="hidden" name="action" value="login">
+        <?php if ($inviteId): ?><input type="hidden" name="invite" value="<?= $inviteId ?>"><?php endif; ?>
         <?php if ($joinId): ?><input type="hidden" name="join" value="<?= $joinId ?>"><?php endif; ?>
-        <?php if ($redirectTarget): ?><input type="hidden" name="redirect" value="<?= e($redirectTarget) ?>"><?php endif; ?>
+        <?php if ($redirectTarget): ?><input type="hidden" name="redirect" value="<?= $redirectTarget ?>"><?php endif; ?>
 
         <label>
           <span class="auth-field-label">Email address</span>
           <div class="auth-input">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
-            <input type="email" name="email" id="authEmail" value="<?= e($submittedEmail) ?>" placeholder="alex@stickyflow.dev" autocomplete="email" required>
+            <input type="email" name="email" id="authEmail" value="<?= $submittedEmail ?>" placeholder="you@example.com" autocomplete="email" required>
           </div>
         </label>
 
@@ -294,12 +338,7 @@ include __DIR__ . '/includes/header.php';
 
       <p class="auth-switch">
         New to StickyFlow?
-        <a href="register.php<?= $joinQuery ?>"><button type="button">Create an account</button></a>
-      </p>
-
-      <p class="auth-disclaimer">
-        Demo login: <b>alex@stickyflow.dev</b> &bull; Password: <b>StickyFlow2026!</b> &bull;
-        <a href="database/setup.php" target="_blank" class="text-primary" style="font-weight:700;">DB Setup</a>
+        <a href="register.php<?= $authQuery ?>"><button type="button">Create an account</button></a>
       </p>
     </div>
   </section>
@@ -326,7 +365,7 @@ include __DIR__ . '/includes/header.php';
         </p>
         <label class="field full">
           <span>Registered email</span>
-          <input type="email" name="recovery_email" id="forgotPwdEmail" placeholder="alex@stickyflow.dev" required>
+          <input type="email" name="recovery_email" id="forgotPwdEmail" placeholder="you@example.com" required>
         </label>
       </div>
       <footer class="modal-footer">

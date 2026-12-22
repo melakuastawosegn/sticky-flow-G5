@@ -62,12 +62,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'delete_project') {
         $projectId = (int)($_POST['project_id'] ?? 0);
         if ($projectId > 0) {
-            $stmt = $pdo->prepare("DELETE FROM `projects` WHERE `id` = ? AND `manager_id` = ? AND `is_sample` = 0");
+            $stmt = $pdo->prepare("DELETE FROM `projects` WHERE `id` = ? AND `manager_id` = ?");
             $stmt->execute([$projectId, $userId]);
             if ($stmt->rowCount() > 0) {
                 setFlash('Project deleted.', 'success');
             } else {
-                denyAccess('403 Forbidden • Cannot Delete Project', 'Cannot delete sample boards or projects owned by another manager.', 403, 'dashboard.php', 'Back to Projects');
+                denyAccess('403 Forbidden • Cannot Delete Project', 'Cannot delete projects owned by another manager.', 403, 'dashboard.php', 'Back to Projects');
             }
         }
         redirect('dashboard.php');
@@ -82,29 +82,21 @@ $stmt = $pdo->prepare("
     FROM `projects` p
     LEFT JOIN `task_cards` tc ON tc.project_id = p.id
     LEFT JOIN `project_members` pm ON pm.project_id = p.id
-    WHERE p.manager_id = ? OR p.is_sample = 1 OR p.id IN (
+    WHERE p.manager_id = ? OR p.id IN (
         SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
     )
     GROUP BY p.id
-    ORDER BY p.is_sample DESC, p.created_at ASC, p.id ASC
+    ORDER BY p.created_at ASC, p.id ASC
 ");
 $stmt->execute([$userId, $userEmail]);
 $projects = $stmt->fetchAll();
 
-$welcomeBoard = null;
-$savedProjects = [];
-foreach ($projects as $p) {
-    if ((int)$p['is_sample'] === 1 && $welcomeBoard === null) {
-        $welcomeBoard = $p;
-    } else {
-        $savedProjects[] = $p;
-    }
-}
+$savedProjects = $projects;
 
 $totalProjects = count($projects);
 $stmtTasks = $pdo->prepare("
     SELECT COUNT(*) FROM `task_cards` WHERE `project_id` IN (
-        SELECT id FROM `projects` WHERE manager_id = ? OR is_sample = 1 OR id IN (
+        SELECT id FROM `projects` WHERE manager_id = ? OR id IN (
             SELECT project_id FROM `project_members` WHERE LOWER(email) = LOWER(?) AND status = 'active'
         )
     )
@@ -131,7 +123,7 @@ include __DIR__ . '/includes/header.php';
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
         Your workspace
       </div>
-      <h2>Welcome, <?= e($user['name']) ?></h2>
+      <h2>Welcome, <?= $user['name'] ?></h2>
       <p>Choose a project or start something new.</p>
     </div>
 
@@ -148,41 +140,6 @@ include __DIR__ . '/includes/header.php';
   </section>
 
   <section class="project-grid" id="dashboardProjectsGrid" aria-label="Projects">
-    <?php if ($welcomeBoard): ?>
-      <?php
-        $wbMembers = (int)($welcomeBoard['member_count'] ?? 1);
-        $wbMembersLabel = 'members';
-        if ($wbMembers === 1) {
-            $wbMembersLabel = 'member';
-        }
-        $wbTasks = (int)($welcomeBoard['task_count'] ?? 0);
-        $wbTasksLabel = 'tasks';
-        if ($wbTasks === 1) {
-            $wbTasksLabel = 'task';
-        }
-      ?>
-      <a href="board.php?project_id=<?= (int)$welcomeBoard['id'] ?>" class="project-card welcome-project-card" id="open-welcome-board">
-        <div class="project-card-visual">
-          <span class="mini-note mini-note-yellow"></span>
-          <span class="mini-note mini-note-blue"></span>
-          <span class="mini-note mini-note-green"></span>
-        </div>
-        <div class="project-card-content">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="project-card-kicker">Get started</span>
-            <span class="project-team-chip" title="Team members"><?= $wbMembers ?> <?= $wbMembersLabel ?></span>
-            <span class="project-task-count"><?= $wbTasks ?> <?= $wbTasksLabel ?></span>
-          </div>
-          <h3><?= e($welcomeBoard['title']) ?></h3>
-          <p><?= e($welcomeBoard['description'] ?: 'Open a pre-populated board and see how StickyFlow works.') ?></p>
-          <span class="project-card-link">
-            Explore sample board
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M14 7l5 5-5 5"/></svg>
-          </span>
-        </div>
-      </a>
-    <?php endif; ?>
-
     <?php foreach ($savedProjects as $idx => $p):
       $pid = (int)$p['id'];
       $isPmOwner = (int)$p['manager_id'] === $userId;
@@ -207,27 +164,27 @@ include __DIR__ . '/includes/header.php';
           <div class="saved-project-top">
             <span class="project-accent project-accent-<?= $idx % 4 ?>"></span>
             <div class="saved-project-badges">
-              <span class="role-tier-pill tier-<?= e($projCtx['tier']) ?>"><?= e($projCtx['badge']) ?></span>
+              <span class="role-tier-pill tier-<?= $projCtx['tier'] ?>"><?= $projCtx['badge'] ?></span>
               <span class="project-team-chip" title="Team members"><?= $pMembers ?> <?= $pMembersLabel ?></span>
               <span class="project-task-count"><?= $pTasks ?> <?= $pTasksLabel ?></span>
             </div>
           </div>
-          <h3><?= e($p['title']) ?></h3>
-          <p><?= e($p['description'] ?: 'No description provided.') ?></p>
+          <h3><?= $p['title'] ?></h3>
+          <p><?= $p['description'] ?: 'No description provided.' ?></p>
 
           <div class="project-meta">
             <span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
               <span>
                 <small>Project manager</small>
-                <?= e($p['manager_name']) ?>
+                <?= $p['manager_name'] ?>
               </span>
             </span>
             <span>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
               <span>
                 <small>Due date</small>
-                <?= e($pDueText) ?>
+                <?= $pDueText ?>
               </span>
             </span>
           </div>
@@ -290,7 +247,7 @@ include __DIR__ . '/includes/header.php';
         </label>
         <label class="field">
           <span>Project manager</span>
-          <input type="text" value="<?= e($user['name']) ?>" readonly>
+          <input type="text" value="<?= $user['name'] ?>" readonly>
         </label>
         <label class="field">
           <span>Due date</span>

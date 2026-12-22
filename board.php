@@ -678,7 +678,7 @@ if ($priorityFilter === 'high') {
 <div id="boardToolbarActions" class="board-toolbar-group">
   <label class="search-field">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-    <input type="text" id="boardSearchInput" value="<?= e($searchQuery) ?>" placeholder="Search tasks or tags" oninput="BoardView.filterDom()">
+    <input type="text" id="boardSearchInput" value="<?= $searchQuery ?>" placeholder="Search tasks or tags" oninput="BoardView.filterDom()">
     <button type="button" id="clearSearchBtn" aria-label="Clear search" style="display:<?= $clearSearchDisplay ?>" onclick="BoardView.clearSearch()">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
@@ -728,11 +728,11 @@ include __DIR__ . '/includes/header.php';
     <div>
       <div class="eyebrow">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/></svg>
-        Team workspace &bull; PM: <span id="boardProjectManager"><?= e($project['manager_name']) ?></span>
-        <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>" id="boardUserRoleBadge" style="margin-left:6px;"><?= e($roleCtx['badge']) ?></span>
+        Team workspace &bull; PM: <span id="boardProjectManager"><?= $project['manager_name'] ?></span>
+        <span class="role-tier-pill tier-<?= $roleCtx['tier'] ?>" id="boardUserRoleBadge" style="margin-left:6px;"><?= $roleCtx['badge'] ?></span>
       </div>
-      <h2 id="boardProjectTitle"><?= e($project['title']) ?></h2>
-      <p id="boardProjectDesc"><?= e($project['description'] ?: 'Keep the important work moving, one note at a time.') ?></p>
+      <h2 id="boardProjectTitle"><?= $project['title'] ?></h2>
+      <p id="boardProjectDesc"><?= $project['description'] ?: 'Keep the important work moving, one note at a time.' ?></p>
     </div>
 
     <div class="board-heading-right">
@@ -804,9 +804,9 @@ include __DIR__ . '/includes/header.php';
       ?>
         <a href="board.php?project_id=<?= $projectId ?>&sub_team=<?= $stId ?>"
            class="<?= $stTabClass ?>"
-           title="<?= e($leadTitle) ?>">
-          <i class="subteam-dot" style="background:<?= e($dotColor) ?>;"></i>
-          <?= e($st['name']) ?>
+           title="<?= $leadTitle ?>">
+          <i class="subteam-dot" style="background:<?= $dotColor ?>;"></i>
+          <?= $st['name'] ?>
           <?php if ($isLedByMe): ?>
             <small class="subteam-tab-lead-tag">Lead</small>
           <?php endif; ?>
@@ -835,20 +835,20 @@ include __DIR__ . '/includes/header.php';
       <article class="column kanban-column" data-column-id="<?= $colId ?>">
         <header class="column-header">
           <div class="column-name">
-            <span class="column-dot <?= e($dotClass) ?>"></span>
-            <h3><?= e($col['title']) ?></h3>
+            <span class="column-dot <?= $dotClass ?>"></span>
+            <h3><?= $col['title'] ?></h3>
             <span class="count column-count"><?= count($colTasks) ?></span>
           </div>
           <div class="column-actions">
-            <button type="button" title="Add task to <?= e($col['title']) ?>" aria-label="Add task to <?= e($col['title']) ?>" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
+            <button type="button" title="Add task to <?= $col['title'] ?>" aria-label="Add task to <?= $col['title'] ?>" onclick="BoardView.openNewTaskModal(<?= $colId ?>)">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
             <?php if ($isPm && count($columns) > 1): ?>
-              <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete &ldquo;<?= e(addslashes($col['title'])) ?>&rdquo; and all of its tasks?');" style="display:inline;">
+              <form method="POST" action="board.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete &ldquo;<?= addslashes($col['title']) ?>&rdquo; and all of its tasks?');" style="display:inline;">
                 <?= csrfField() ?>
                 <input type="hidden" name="action" value="delete_column">
                 <input type="hidden" name="column_id" value="<?= $colId ?>">
-                <button type="submit" title="Delete column" aria-label="Delete <?= e($col['title']) ?>">
+                <button type="submit" title="Delete column" aria-label="Delete <?= $col['title'] ?>">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
                 </button>
               </form>
@@ -896,7 +896,7 @@ include __DIR__ . '/includes/header.php';
               if ($task['sub_team_id'] !== null) {
                   $taskSubJson = (string)$task['sub_team_id'];
               }
-              $taskJson = e(json_encode([
+              $taskJson = json_encode([
                   'id' => (int)$task['id'],
                   'title' => $task['title'],
                   'description' => $task['description'] ?? '',
@@ -915,43 +915,43 @@ include __DIR__ . '/includes/header.php';
                   'elapsed_hours' => $task['elapsed_hours'],
                   'lock_limit_hours' => $task['lock_limit_hours'],
                   'remaining_lock_hours' => $task['remaining_lock_hours'],
-              ]));
+              ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
               $searchText = strtolower($task['title'] . ' ' . ($task['description'] ?? '') . ' ' . ($task['tags'] ?? '') . ' ' . ($task['sub_team_name'] ?? 'general'));
             ?>
-              <article class="note sticky-card <?= e($colorClass) ?> <?= e($lockedOtherClass) ?> <?= e($warningClass) ?> <?= e($tiltClass) ?>"
+              <article class="note sticky-card <?= $colorClass ?> <?= $lockedOtherClass ?> <?= $warningClass ?> <?= $tiltClass ?>"
                        draggable="<?= $draggableAttr ?>"
                        data-task-id="<?= (int)$task['id'] ?>"
-                       data-priority="<?= e($task['priority']) ?>"
-                       data-search="<?= e($searchText) ?>"
+                       data-priority="<?= $task['priority'] ?>"
+                       data-search="<?= $searchText ?>"
                        data-locked-for-user="<?= $lockedFlagAttr ?>"
-                       data-locked-owner="<?= e($task['locked_by_name'] ?? '') ?>"
-                       data-task="<?= $taskJson ?>"
+                       data-locked-owner="<?= $task['locked_by_name'] ?? '' ?>"
+                       data-task='<?= $taskJson ?>'
                        ondragstart="BoardView.handleDragStart(event, this)"
                        ondragend="BoardView.handleDragEnd(event)"
                        ondblclick="BoardView.openEditTaskModal(this)">
 
                 <div class="note-top">
                   <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                    <span class="priority priority-<?= e($task['priority']) ?>"><i></i><?= e($task['priority']) ?></span>
+                    <span class="priority priority-<?= $task['priority'] ?>"><i></i><?= $task['priority'] ?></span>
                     <?php if (!empty($task['sub_team_name'])): ?>
-                      <span class="card-subteam-pill <?= e(getTrackColorClass($task['sub_team_color'] ?? '')) ?>"><?= e($task['sub_team_name']) ?></span>
+                      <span class="card-subteam-pill <?= getTrackColorClass($task['sub_team_color'] ?? '') ?>"><?= $task['sub_team_name'] ?></span>
                     <?php elseif (!empty($subTeams)): ?>
                       <span class="card-subteam-pill is-general">General</span>
                     <?php endif; ?>
                   </div>
                   <div style="display:flex; align-items:center; gap:4px;">
                     <?php if ($task['estimated_hours'] !== null): ?>
-                      <span class="card-est-pill" title="Estimated finish time (<?= e(formatHoursLabel($task['lock_limit_hours'])) ?> WIP lock cap)">Est <?= e(formatHoursLabel($task['estimated_hours'])) ?></span>
+                      <span class="card-est-pill" title="Estimated finish time (<?= formatHoursLabel($task['lock_limit_hours']) ?> WIP lock cap)">Est <?= formatHoursLabel($task['estimated_hours']) ?></span>
                     <?php endif; ?>
-                    <button type="button" class="note-edit" onclick="event.stopPropagation(); BoardView.openEditTaskModal(this.closest('.sticky-card'))" aria-label="Edit <?= e($task['title']) ?>">
+                    <button type="button" class="note-edit" onclick="event.stopPropagation(); BoardView.openEditTaskModal(this.closest('.sticky-card'))" aria-label="Edit <?= $task['title'] ?>">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
                     </button>
                   </div>
                 </div>
 
-                <h4><?= e($task['title']) ?></h4>
+                <h4><?= $task['title'] ?></h4>
                 <?php if (!empty($task['description'])): ?>
-                  <p><?= e($task['description']) ?></p>
+                  <p><?= $task['description'] ?></p>
                 <?php endif; ?>
 
                 <?php if ($task['column_stage'] === 'in_progress' && !empty($task['locked_by_name'])): ?>
@@ -972,19 +972,19 @@ include __DIR__ . '/includes/header.php';
                         $lockChipClass = 'card-lock-chip locked-self';
                     }
                   ?>
-                  <div class="<?= $lockChipClass ?>"><?= e($chipLabel) ?></div>
+                  <div class="<?= $lockChipClass ?>"><?= $chipLabel ?></div>
 
                   <?php if ($task['lock_state'] === 'warning' && $task['lock_limit_hours'] !== null): ?>
                     <div class="card-lock-warning" role="alert">
                       <strong>⚠️ Force-Termination Warning</strong>
-                      <span><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?> (50% of <?= e(formatHoursLabel($task['estimated_hours'])) ?> est). Move to <b>To do</b> to reset &amp; unlock, or auto-returns in ~<?= e(formatHoursLabel($task['remaining_lock_hours'] ?? 0)) ?>.</span>
+                      <span><?= formatHoursLabel($task['elapsed_hours'] ?? 0) ?> / <?= formatHoursLabel($task['lock_limit_hours']) ?> (50% of <?= formatHoursLabel($task['estimated_hours']) ?> est). Move to <b>To do</b> to reset &amp; unlock, or auto-returns in ~<?= formatHoursLabel($task['remaining_lock_hours'] ?? 0) ?>.</span>
                     </div>
                   <?php elseif ($task['lock_state'] === 'locked' && $task['lock_limit_hours'] !== null): ?>
                     <?php $pct = min(100, (int)round((($task['elapsed_hours'] ?? 0) / $task['lock_limit_hours']) * 100)); ?>
                     <div class="card-lock-timer">
                       <div class="lock-timer-meta">
                         <span>⏱️ 50% Lock Window</span>
-                        <strong><?= e(formatHoursLabel($task['elapsed_hours'] ?? 0)) ?> / <?= e(formatHoursLabel($task['lock_limit_hours'])) ?></strong>
+                        <strong><?= formatHoursLabel($task['elapsed_hours'] ?? 0) ?> / <?= formatHoursLabel($task['lock_limit_hours']) ?></strong>
                       </div>
                       <div class="lock-timer-track"><i style="width:<?= $pct ?>%"></i></div>
                     </div>
@@ -998,7 +998,7 @@ include __DIR__ . '/includes/header.php';
                 <?php if (!empty($task['tags_list'])): ?>
                   <div class="tags">
                     <?php foreach ($task['tags_list'] as $tag): ?>
-                      <span><?= e($tag) ?></span>
+                      <span><?= $tag ?></span>
                     <?php endforeach; ?>
                   </div>
                 <?php endif; ?>
@@ -1007,7 +1007,7 @@ include __DIR__ . '/includes/header.php';
                   <span>
                     <?php if (!empty($task['due_date'])): ?>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
-                      <?= e(formatCardDate($task['due_date'])) ?>
+                      <?= formatCardDate($task['due_date']) ?>
                     <?php endif; ?>
                   </span>
 
@@ -1112,7 +1112,7 @@ include __DIR__ . '/includes/header.php';
           <span>Column</span>
           <select name="column_id" id="taskFormColumn">
             <?php foreach ($columns as $c): ?>
-              <option value="<?= (int)$c['id'] ?>"><?= e($c['title']) ?></option>
+              <option value="<?= (int)$c['id'] ?>"><?= $c['title'] ?></option>
             <?php endforeach; ?>
           </select>
         </label>
@@ -1128,7 +1128,7 @@ include __DIR__ . '/includes/header.php';
 
         <label class="field full">
           <span>Sub-Team / Track</span>
-          <select name="sub_team_id" id="taskFormSubTeam" data-default-subteam="<?= e($defaultModalSubTeam) ?>">
+          <select name="sub_team_id" id="taskFormSubTeam" data-default-subteam="<?= $defaultModalSubTeam ?>">
             <option value="0">General (Shared across project)</option>
             <?php foreach ($subTeams as $st):
               $stId = (int)$st['id'];
@@ -1140,7 +1140,7 @@ include __DIR__ . '/includes/header.php';
                   $leadNote = ' (Lead: ' . $st['leader_name'] . ')';
               }
             ?>
-              <option value="<?= $stId ?>"><?= e($st['name'] . $leadNote) ?></option>
+              <option value="<?= $stId ?>"><?= $st['name'] . $leadNote ?></option>
             <?php endforeach; ?>
           </select>
         </label>
@@ -1154,9 +1154,9 @@ include __DIR__ . '/includes/header.php';
                   $checkedColorAttr = 'checked';
               }
             ?>
-              <label title="<?= e($cLabel) ?>">
-                <input type="radio" name="color" value="<?= e($cKey) ?>" <?= $checkedColorAttr ?>>
-                <span class="swatch swatch-<?= e($cKey) ?>">
+              <label title="<?= $cLabel ?>">
+                <input type="radio" name="color" value="<?= $cKey ?>" <?= $checkedColorAttr ?>>
+                <span class="swatch swatch-<?= $cKey ?>">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>
                 </span>
               </label>

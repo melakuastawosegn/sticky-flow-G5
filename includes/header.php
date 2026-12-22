@@ -31,8 +31,8 @@ if ($currentUser && !$hideTopbar) {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="csrf-token" content="<?= e(csrfToken()) ?>" />
-  <title><?= e($pageTitle) ?></title>
+  <meta name="csrf-token" content="<?= csrfToken() ?>" />
+  <title><?= $pageTitle ?></title>
   <link rel="icon" type="image/png" href="favicon.png" />
   <script src="assets/js/vendor/chart.umd.min.js"></script>
   <link rel="stylesheet" href="assets/css/style.css" />
@@ -95,7 +95,7 @@ if ($currentUser && !$hideTopbar) {
               <?php endif; ?>
             </button>
 
-            <div class="notif-dropdown-menu" id="bellDropdown" style="display: none;">
+            <div class="notif-dropdown-menu" id="bellDropdown" data-unread-count="<?= (int)$notifData['unread_count'] ?>" data-user-id="<?= (int)($currentUser['id'] ?? 0) ?>" data-active-page="<?= $activePage ?? '' ?>" style="display: none;">
               <div class="notif-dropdown-header">
                 <span>Notifications</span>
                 <button type="button" onclick="StickyTheme.closeNotifDropdown()">&times; Close</button>
@@ -108,23 +108,26 @@ if ($currentUser && !$hideTopbar) {
                     if (!empty($inv['created_at'])) {
                         $invTs = date('M j, g:i a', strtotime($inv['created_at']));
                     }
-                    $invSender = $inv['sender_name'] ?: $inv['manager_name'];
+                    $invSender = $inv['manager_name'];
+                    if (!empty($inv['sender_name'])) {
+                        $invSender = $inv['sender_name'];
+                    }
                 ?>
                   <a href="invitation_review.php?id=<?= (int)$inv['id'] ?>" class="notif-card-item" style="display:block;">
                     <div class="notif-card-top">
-                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($invSender, 0, 1))) ?></div>
+                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= strtoupper(substr($invSender, 0, 1)) ?></div>
                       <strong>Project Invitation</strong>
-                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= e($invTs) ?></span>
+                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= $invTs ?></span>
                     </div>
                     <p class="notif-card-desc">
-                      <b><?= e($invSender) ?></b> invited you to join <b><?= e($inv['project_title']) ?></b>
+                      <b><?= $invSender ?></b> invited you to join <b><?= $inv['project_title'] ?></b>
                       <?php if (!empty($inv['sub_team_name'])): ?>
-                        <span class="subteam-pill <?= e(getTrackColorClass($inv['sub_team_color'] ?? '')) ?>" style="font-size:10px;padding:1px 7px;"><?= e($inv['sub_team_name']) ?></span>
+                        <span class="subteam-pill <?= getTrackColorClass($inv['sub_team_color'] ?? '') ?>" style="font-size:10px;padding:1px 7px;"><?= $inv['sub_team_name'] ?></span>
                       <?php endif; ?>
                       <?php if (($inv['invited_access_role'] ?? 'member') === 'leader'): ?>
                         <span class="role-tier-pill tier-leader" style="font-size:10px;padding:1px 7px;">Leader</span>
                       <?php endif; ?>
-                      <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= e($inv['role']) ?></span>
+                      <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= $inv['role'] ?></span>
                     </p>
                     <span class="notif-action-chip">Review Invitation &rarr;</span>
                   </a>
@@ -136,17 +139,21 @@ if ($currentUser && !$hideTopbar) {
                       $notifTs = date('M j, g:i a', strtotime($n['created_at']));
                   }
                   $isInvNotif = stripos($n['title'] ?? '', 'Invitation') !== false;
+                  $notifSenderInitial = 'S';
+                  if (!empty($n['sender_name'])) {
+                      $notifSenderInitial = $n['sender_name'];
+                  }
                 ?>
                   <div class="notif-card-item">
                     <div class="notif-card-top">
-                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= e(strtoupper(substr($n['sender_name'] ?: 'S', 0, 1))) ?></div>
-                      <strong><?= e($n['title']) ?></strong>
-                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= e($notifTs) ?></span>
+                      <div class="pm-icon-wrap" style="width:28px;height:28px;font-size:11px;"><?= strtoupper(substr($notifSenderInitial, 0, 1)) ?></div>
+                      <strong><?= $n['title'] ?></strong>
+                      <span class="text-muted" style="margin-left:auto;font-size:10px;"><?= $notifTs ?></span>
                     </div>
                     <p class="notif-card-desc">
-                      <?= e($n['message']) ?>
+                      <?= $n['message'] ?>
                       <?php if (!empty($n['offered_role'])): ?>
-                        <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= e($n['offered_role']) ?></span>
+                        <span class="status-badge status-pending" style="display:inline-flex;margin-left:4px;font-size:10px;padding:1px 7px;"><?= $n['offered_role'] ?></span>
                       <?php endif; ?>
                     </p>
                     <?php if ($isInvNotif): ?>
@@ -159,14 +166,7 @@ if ($currentUser && !$hideTopbar) {
 
                 <?php if ($notifData['unread_count'] === 0): ?>
                   <div class="notif-empty">
-                    <p class="text-muted" style="margin:0 0 10px;font-size:12px;">No unread notifications</p>
-                    <form method="POST" action="invitation_review.php">
-                      <?= csrfField() ?>
-                      <input type="hidden" name="action" value="trigger_demo">
-                      <button type="submit" class="button primary" style="width:100%;font-size:12px;min-height:36px;">
-                        Send Demo Invitation
-                      </button>
-                    </form>
+                    <p class="text-muted" style="margin:0;font-size:12px;">No unread notifications</p>
                   </div>
                 <?php else: ?>
                   <div class="border-top-line" style="padding:8px 12px;text-align:right;">
@@ -190,8 +190,8 @@ if ($currentUser && !$hideTopbar) {
             </svg>
           </button>
 
-          <a href="logout.php" class="signout-button" id="signOutBtn" title="Signed in as <?= e($currentUser['name'] ?? 'User') ?> — Sign out">
-            <span id="userAvatarInitial"><?= e(strtoupper(substr($currentUser['name'] ?? 'U', 0, 1))) ?></span>
+          <a href="logout.php" class="signout-button" id="signOutBtn" title="Signed in as <?= $currentUser['name'] ?? 'User' ?> — Sign out">
+            <span id="userAvatarInitial"><?= strtoupper(substr($currentUser['name'] ?? 'U', 0, 1)) ?></span>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5M14 8l4 4-4 4M18 12H8"/>
             </svg>

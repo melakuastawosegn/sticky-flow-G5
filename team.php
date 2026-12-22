@@ -62,7 +62,7 @@ function dispatchInvitationRecord(
     ?int $subTeamId = null,
     string $subTeamName = 'General',
     string $invitedAccessRole = 'member'
-): void {
+): array {
     $avatarColors = ['#5795d6', '#5ca980', '#eeaf48', '#a575ca', '#d9534f', '#235c47'];
     $color = $avatarColors[array_rand($avatarColors)];
 
@@ -75,10 +75,28 @@ function dispatchInvitationRecord(
         $accessRole = 'leader';
     }
 
+    $memberUserId = null;
+    if ($targetUserId) {
+        $memberUserId = (int)$targetUserId;
+    }
+
+    $projectDueDate = null;
+    if (!empty($project['due_date'])) {
+        $projectDueDate = $project['due_date'];
+    }
+    $projectDuration = '3 Months';
+    if (!empty($project['duration'])) {
+        $projectDuration = $project['duration'];
+    }
+    $projectSprints = '6 Bi-weekly Sprints';
+    if (!empty($project['sprints'])) {
+        $projectSprints = $project['sprints'];
+    }
+
     $pdo->prepare("
         INSERT INTO `project_members` (`project_id`, `user_id`, `sub_team_id`, `name`, `email`, `role`, `access_role`, `status`, `avatar_color`)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-    ")->execute([(int)$project['id'], $targetUserId ?: null, $subTeamId, $name, $email, $role, $accessRole, $color]);
+    ")->execute([(int)$project['id'], $memberUserId, $subTeamId, $name, $email, $role, $accessRole, $color]);
 
     $fallbackNote = 'You have been invited to join ' . $subTeamName . ' on ' . $project['title'] . '.';
     $finalNote = $fallbackNote;
@@ -96,11 +114,12 @@ function dispatchInvitationRecord(
         $email,
         $role,
         $accessRole,
-        $project['duration'] ?? '3 Months',
-        $project['sprints'] ?? '6 Bi-weekly Sprints',
-        $project['due_date'] ?? null,
+        $projectDuration,
+        $projectSprints,
+        $projectDueDate,
         $finalNote,
     ]);
+    $invitationId = (int)$pdo->lastInsertId();
 
     if ($targetUserId) {
         if ($accessRole === 'leader') {
@@ -121,6 +140,32 @@ function dispatchInvitationRecord(
             $roleSummary,
         ]);
     }
+
+    $actionUrl = appUrl("index.php?invite={$invitationId}&join=" . (int)$project['id']);
+    $mailResult = sendProjectInvitationEmail(
+        $email,
+        $name,
+        $inviterUser['name'],
+        $project['title'],
+        $role,
+        $subTeamName,
+        $accessRole,
+        $finalNote,
+        $actionUrl
+    );
+
+    $mailError = '';
+    if (!empty($mailResult['error'])) {
+        $mailError = (string)$mailResult['error'];
+    }
+
+    return [
+        'invitation_id' => $invitationId,
+        'action_url' => $actionUrl,
+        'email_sent' => !empty($mailResult['ok']),
+        'configured' => !empty($mailResult['configured']),
+        'error' => $mailError,
+    ];
 }
 
 // Handle POST actions for custom sub-teams, leadership, and invitations
@@ -378,19 +423,121 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'resend_invite') {
             $email = strtolower(trim($_POST['email'] ?? ''));
             if ($email !== '') {
-                $stmtMemCheck = $pdo->prepare("SELECT `sub_team_id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?) LIMIT 1");
+                $stmtMemCheck = $pdo->prepare("
+                    SELECT pm.sub_team_id, pm.name, pm.role, pm.access_role, st.name AS sub_team_name
+                    FROM `project_members` pm
+                    LEFT JOIN `sub_teams` st ON st.id = pm.sub_team_id
+                    WHERE pm.project_id = ? AND LOWER(pm.email) = LOWER(?)
+                    LIMIT 1
+                ");
                 $stmtMemCheck->execute([$projectId, $email]);
-                $invRowSubTeam = $stmtMemCheck->fetchColumn();
+                $memRow = $stmtMemCheck->fetch();
                 $invSubId = null;
-                if ($invRowSubTeam) {
-                    $invSubId = (int)$invRowSubTeam;
+                if ($memRow && !empty($memRow['sub_team_id'])) {
+                    $invSubId = (int)$memRow['sub_team_id'];
                 }
                 if (!$isPm && ($invSubId === null || !in_array($invSubId, $ledSubTeamIds, true))) {
                     denyAccess('403 Forbidden • Sub-Team Invite Scope Denied', 'Sub-Team Leaders may only resend invites belonging to their own sub-team.', 403, $teamRedirect, 'Back to Team');
                 }
                 $pdo->prepare("UPDATE `project_invitations` SET `created_at` = NOW(), `status` = 'pending' WHERE `project_id` = ? AND LOWER(`recipient_email`) = LOWER(?)")
                     ->execute([$projectId, $email]);
-                setFlash("Invitation reminder re-sent to {$email}", 'success');
+
+                $stmtInvInfo = $pdo->prepare("
+                    SELECT pi.id, pi.role, pi.sub_team_id, pi.invited_access_role, pi.note, st.name AS sub_team_name
+                    FROM `project_invitations` pi
+                    LEFT JOIN `sub_teams` st ON st.id = pi.sub_team_id
+                    WHERE pi.project_id = ? AND LOWER(pi.recipient_email) = LOWER(?)
+                    ORDER BY pi.id DESC
+                    LIMIT 1
+                ");
+                $stmtInvInfo->execute([$projectId, $email]);
+                $invInfo = $stmtInvInfo->fetch();
+
+                $resendName = 'Developer';
+                if ($memRow && !empty($memRow['name'])) {
+                    $resendName = $memRow['name'];
+                }
+                $resendRole = 'Developer';
+                if ($invInfo && !empty($invInfo['role'])) {
+                    $resendRole = $invInfo['role'];
+                } elseif ($memRow && !empty($memRow['role'])) {
+                    $resendRole = $memRow['role'];
+                }
+                $resendTier = 'member';
+                if ($invInfo && !empty($invInfo['invited_access_role'])) {
+                    $resendTier = $invInfo['invited_access_role'];
+                } elseif ($memRow && !empty($memRow['access_role'])) {
+                    $resendTier = $memRow['access_role'];
+                }
+                $resendSubName = 'General';
+                if ($invInfo && !empty($invInfo['sub_team_name'])) {
+                    $resendSubName = $invInfo['sub_team_name'];
+                } elseif ($memRow && !empty($memRow['sub_team_name'])) {
+                    $resendSubName = $memRow['sub_team_name'];
+                }
+                $resendNote = 'You have been invited to join ' . $resendSubName . ' on ' . $project['title'] . '.';
+                if ($invInfo && !empty($invInfo['note'])) {
+                    $resendNote = $invInfo['note'];
+                }
+
+                $stmtTargetUser = $pdo->prepare("SELECT `id` FROM `users` WHERE LOWER(`email`) = LOWER(?) LIMIT 1");
+                $stmtTargetUser->execute([$email]);
+                $targetUserId = $stmtTargetUser->fetchColumn();
+                if ($targetUserId) {
+                    $stmtNotifFind = $pdo->prepare("SELECT `id` FROM `notifications` WHERE `user_id` = ? AND `project_id` = ? AND `title` = 'Project Invitation' ORDER BY `id` DESC LIMIT 1");
+                    $stmtNotifFind->execute([(int)$targetUserId, $projectId]);
+                    $existingNotifId = $stmtNotifFind->fetchColumn();
+                    if ($existingNotifId) {
+                        $pdo->prepare("UPDATE `notifications` SET `is_read` = 0, `created_at` = NOW() WHERE `id` = ?")
+                            ->execute([(int)$existingNotifId]);
+                    } else {
+                        $leaderTag = '';
+                        $roleSummary = "{$resendRole} • {$resendSubName}";
+                        if ($resendTier === 'leader') {
+                            $roleSummary = "{$resendRole} • {$resendSubName} Leader";
+                            $leaderTag = ' [Sub-Team Leader]';
+                        }
+                        $pdo->prepare("
+                            INSERT INTO `notifications` (`user_id`, `sender_name`, `project_id`, `title`, `message`, `offered_role`, `is_read`)
+                            VALUES (?, ?, ?, 'Project Invitation', ?, ?, 0)
+                        ")->execute([
+                            (int)$targetUserId,
+                            $user['name'],
+                            $projectId,
+                            "{$user['name']} invited you to join {$project['title']} ({$resendSubName}) as {$resendRole}{$leaderTag}.",
+                            $roleSummary,
+                        ]);
+                    }
+                }
+
+                $actionUrl = appUrl("index.php?join={$projectId}");
+                if ($invInfo && !empty($invInfo['id'])) {
+                    $actionUrl = appUrl("index.php?invite=" . (int)$invInfo['id'] . "&join={$projectId}");
+                }
+
+                $mailRes = sendProjectInvitationEmail(
+                    $email,
+                    $resendName,
+                    $user['name'],
+                    $project['title'],
+                    $resendRole,
+                    $resendSubName,
+                    $resendTier,
+                    $resendNote,
+                    $actionUrl
+                );
+
+                if (!empty($mailRes['ok'])) {
+                    setFlash("Invitation reminder email re-sent to {$email}", 'success');
+                } elseif (empty($mailRes['configured'])) {
+                    setFlash("Invitation reminder refreshed for {$email}. (Email delivery is not configured on this server.)", 'success');
+                } else {
+                    $errDetail = 'Unknown Brevo error';
+                    if (!empty($mailRes['error'])) {
+                        $errDetail = $mailRes['error'];
+                    }
+                    setFlash("In-app reminder refreshed for {$email}, but Brevo email failed: {$errDetail}", 'error');
+                }
             }
             redirect($teamRedirect);
         }
@@ -443,8 +590,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 redirect($teamRedirect);
             }
 
-            dispatchInvitationRecord($pdo, $project, $user, $email, $name, $role, $note, $targetSubId, $targetSubName, $requestedTier);
-            setFlash("Invitation sent to {$email} for {$targetSubName} ({$role})", 'success');
+            $dispatchRes = dispatchInvitationRecord($pdo, $project, $user, $email, $name, $role, $note, $targetSubId, $targetSubName, $requestedTier);
+            if (!empty($dispatchRes['email_sent'])) {
+                setFlash("Invitation email sent to {$email} for {$targetSubName} ({$role})", 'success');
+            } elseif (empty($dispatchRes['configured'])) {
+                setFlash("Invitation saved for {$email} ({$targetSubName}). (Email delivery is not configured on this server.)", 'success');
+            } else {
+                $errDetail = 'Unknown Brevo error';
+                if (!empty($dispatchRes['error'])) {
+                    $errDetail = $dispatchRes['error'];
+                }
+                setFlash("Invitation saved in StickyFlow for {$email}, but Brevo email delivery failed: {$errDetail}", 'error');
+            }
             redirect($teamRedirect);
         }
 
@@ -467,17 +624,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $count = 0;
+            $sentCount = 0;
+            $failCount = 0;
+            $lastError = '';
             $stmtCheck = $pdo->prepare("SELECT `id` FROM `project_members` WHERE `project_id` = ? AND LOWER(`email`) = LOWER(?)");
             foreach ($emails as $email) {
                 $stmtCheck->execute([$projectId, $email]);
                 if (!$stmtCheck->fetch()) {
                     $prefix = explode('@', $email)[0];
                     $cleanName = ucwords(preg_replace('/[._-]+/', ' ', $prefix));
-                    dispatchInvitationRecord($pdo, $project, $user, $email, $cleanName, $role, $note, $targetSubId, $targetSubName, 'member');
+                    $dispatchRes = dispatchInvitationRecord($pdo, $project, $user, $email, $cleanName, $role, $note, $targetSubId, $targetSubName, 'member');
                     $count++;
+                    if (!empty($dispatchRes['email_sent'])) {
+                        $sentCount++;
+                    } elseif (!empty($dispatchRes['configured'])) {
+                        $failCount++;
+                        if ($lastError === '' && !empty($dispatchRes['error'])) {
+                            $lastError = $dispatchRes['error'];
+                        }
+                    }
                 }
             }
-            setFlash("Sent batch invitations to {$count} developer(s) for {$targetSubName}", 'success');
+            if ($count === 0) {
+                setFlash('No new invitations sent — all entered addresses are already on this team.', 'error');
+            } elseif ($sentCount > 0 && $failCount === 0) {
+                setFlash("Sent {$sentCount} invitation email(s) for {$targetSubName}", 'success');
+            } elseif (!isBrevoConfigured()) {
+                setFlash("Saved {$count} invitation(s) for {$targetSubName}. (Email delivery is not configured on this server.)", 'success');
+            } elseif ($sentCount > 0 && $failCount > 0) {
+                setFlash("Sent {$sentCount} email(s), but {$failCount} failed ({$lastError})", 'error');
+            } else {
+                setFlash("Saved {$count} invitation(s) in StickyFlow, but email delivery failed: {$lastError}", 'error');
+            }
             redirect($teamRedirect);
         }
     }
@@ -574,7 +752,7 @@ include __DIR__ . '/includes/header.php';
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
           Role-Based Team Hierarchy &amp; Access Control
         </div>
-        <h2>Team Structure &amp; Invites &bull; <?= e($project['title']) ?></h2>
+        <h2>Team Structure &amp; Invites &bull; <?= $project['title'] ?></h2>
         <p>Create custom sub-teams, appoint Sub-Team Leaders, and manage track-scoped board access.</p>
       </div>
 
@@ -589,8 +767,8 @@ include __DIR__ . '/includes/header.php';
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
         <div>
-          <strong><?= e($bannerTitle) ?></strong>
-          <span><?= e($bannerDesc) ?></span>
+          <strong><?= $bannerTitle ?></strong>
+          <span><?= $bannerDesc ?></span>
         </div>
       </div>
     </div>
@@ -620,9 +798,9 @@ include __DIR__ . '/includes/header.php';
     <div class="team-card-header" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;">
       <div>
         <h3>Custom Sub-Teams &amp; Track Leaders</h3>
-        <p><?= e($subTeamsSubtitle) ?></p>
+        <p><?= $subTeamsSubtitle ?></p>
       </div>
-      <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>">Your Role: <?= e($roleCtx['badge']) ?></span>
+      <span class="role-tier-pill tier-<?= $roleCtx['tier'] ?>">Your Role: <?= $roleCtx['badge'] ?></span>
     </div>
 
     <?php if ($isPm): ?>
@@ -643,7 +821,7 @@ include __DIR__ . '/includes/header.php';
                 ];
                 foreach ($presets as [$pName, $pDesc, $pCol]):
               ?>
-                <button type="button" class="role-chip-btn subteam-template-chip" data-template="<?= e($pName) ?>" onclick="InvitesView.fillSubTeamTemplate('<?= e(addslashes($pName)) ?>', '<?= e(addslashes($pDesc)) ?>', '<?= e($pCol) ?>')">+ <?= e($pName) ?></button>
+                <button type="button" class="role-chip-btn subteam-template-chip" data-template="<?= $pName ?>" onclick="InvitesView.fillSubTeamTemplate('<?= addslashes($pName) ?>', '<?= addslashes($pDesc) ?>', '<?= $pCol ?>')">+ <?= $pName ?></button>
               <?php endforeach; ?>
             </div>
           </div>
@@ -659,7 +837,7 @@ include __DIR__ . '/includes/header.php';
             <select name="leader_member_id" id="newSubTeamLeader">
               <option value="0">&mdash; Assign later &mdash;</option>
               <?php foreach ($eligibleLeaders as $el): ?>
-                <option value="<?= (int)$el['id'] ?>"><?= e($el['name']) ?> (<?= e($el['role']) ?>)</option>
+                <option value="<?= (int)$el['id'] ?>"><?= $el['name'] ?> (<?= $el['role'] ?>)</option>
               <?php endforeach; ?>
             </select>
           </label>
@@ -700,23 +878,23 @@ include __DIR__ . '/includes/header.php';
               $cardHighlight = 'subteam-mine';
           }
         ?>
-          <div class="subteam-card <?= e($trackCls) ?> <?= e($cardHighlight) ?>">
+          <div class="subteam-card <?= $trackCls ?> <?= $cardHighlight ?>">
             <div class="subteam-card-head">
               <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-                <span class="subteam-dot" style="background:<?= e($st['color'] ?: '#235c47') ?>;"></span>
-                <h4 style="margin:0;"><?= e($st['name']) ?></h4>
+                <span class="subteam-dot" style="background:<?= $st['color'] ?: '#235c47' ?>;"></span>
+                <h4 style="margin:0;"><?= $st['name'] ?></h4>
               </div>
               <span class="subteam-counts-pill"><?= (int)$stats['members'] ?> members &bull; <?= (int)$stats['tasks'] ?> tasks</span>
             </div>
 
             <?php if (!empty($st['description'])): ?>
-              <p class="subteam-card-desc"><?= e($st['description']) ?></p>
+              <p class="subteam-card-desc"><?= $st['description'] ?></p>
             <?php endif; ?>
 
             <div class="subteam-leader-row">
               <span class="subteam-leader-label">Leader:</span>
               <?php if (!empty($st['leader_name'])): ?>
-                <strong class="subteam-leader-chip">&#9733; <?= e($st['leader_name']) ?></strong>
+                <strong class="subteam-leader-chip">&#9733; <?= $st['leader_name'] ?></strong>
               <?php else: ?>
                 <span class="text-muted" style="font-size:12px;">Unassigned</span>
               <?php endif; ?>
@@ -728,7 +906,7 @@ include __DIR__ . '/includes/header.php';
                   <?= csrfField() ?>
                   <input type="hidden" name="action" value="assign_subteam_leader">
                   <input type="hidden" name="sub_team_id" value="<?= $stId ?>">
-                  <select name="leader_member_id" aria-label="Select Leader for <?= e($st['name']) ?>">
+                  <select name="leader_member_id" aria-label="Select Leader for <?= $st['name'] ?>">
                     <option value="0">&mdash; No Leader &mdash;</option>
                     <?php foreach ($eligibleLeaders as $el):
                       $selectedAttr = '';
@@ -737,14 +915,14 @@ include __DIR__ . '/includes/header.php';
                       }
                     ?>
                       <option value="<?= (int)$el['id'] ?>" <?= $selectedAttr ?>>
-                        <?= e($el['name']) ?>
+                        <?= $el['name'] ?>
                       </option>
                     <?php endforeach; ?>
                   </select>
                   <button type="submit" class="roster-btn">Set Leader</button>
                 </form>
 
-                <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete sub-team &ldquo;<?= e(addslashes($st['name'])) ?>&rdquo;? Its cards &amp; members will move to General.');">
+                <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Delete sub-team &ldquo;<?= addslashes($st['name']) ?>&rdquo;? Its cards &amp; members will move to General.');">
                   <?= csrfField() ?>
                   <input type="hidden" name="action" value="delete_subteam">
                   <input type="hidden" name="sub_team_id" value="<?= $stId ?>">
@@ -773,7 +951,7 @@ include __DIR__ . '/includes/header.php';
       <div class="team-card-header">
         <div>
           <h3>Dispatch Developer Invitations</h3>
-          <p><?= e($inviteSubtitle) ?></p>
+          <p><?= $inviteSubtitle ?></p>
         </div>
       </div>
 
@@ -791,19 +969,19 @@ include __DIR__ . '/includes/header.php';
           <div id="inviteSingleFields" style="display:flex; flex-direction:column; gap:14px;">
             <label class="field">
               <span>Developer Name *</span>
-              <input type="text" name="name" id="invDevName" placeholder="e.g. Sarah Chen" required>
+              <input type="text" name="name" id="invDevName" placeholder="e.g. Full Name" required>
             </label>
 
             <label class="field">
               <span>Developer Email Address *</span>
-              <input type="email" name="email" id="invDevEmail" placeholder="sarah@stickyflow.dev" required>
+              <input type="email" name="email" id="invDevEmail" placeholder="colleague@example.com" required>
             </label>
           </div>
 
           <div id="inviteBatchFields" style="display:none;">
             <label class="field">
               <span>Developer Email Addresses (comma or line separated) *</span>
-              <textarea name="batch_emails" id="invBatchEmails" rows="4" placeholder="sarah@stickyflow.dev&#10;david@stickyflow.dev&#10;elena@stickyflow.dev" style="font-family:monospace;"></textarea>
+              <textarea name="batch_emails" id="invBatchEmails" rows="4" placeholder="teammate1@example.com&#10;teammate2@example.com" style="font-family:monospace;"></textarea>
             </label>
           </div>
 
@@ -820,11 +998,11 @@ include __DIR__ . '/includes/header.php';
                 <?php if ($isPm): ?>
                   <option value="0">General / Shared Board</option>
                   <?php foreach ($subTeams as $st): ?>
-                    <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?></option>
+                    <option value="<?= (int)$st['id'] ?>"><?= $st['name'] ?></option>
                   <?php endforeach; ?>
                 <?php else: ?>
                   <?php foreach ($roleCtx['led_sub_teams'] as $st): ?>
-                    <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?> (Your Track)</option>
+                    <option value="<?= (int)$st['id'] ?>"><?= $st['name'] ?> (Your Track)</option>
                   <?php endforeach; ?>
                 <?php endif; ?>
               </select>
@@ -855,7 +1033,7 @@ include __DIR__ . '/includes/header.php';
                       $chipClass = 'role-chip-btn selected';
                   }
                 ?>
-                  <button type="button" class="<?= $chipClass ?>" onclick="InvitesView.setRole('<?= e($rChip) ?>', this)">+ <?= e($rChip) ?></button>
+                  <button type="button" class="<?= $chipClass ?>" onclick="InvitesView.setRole('<?= $rChip ?>', this)">+ <?= $rChip ?></button>
                 <?php endforeach; ?>
               </div>
             </div>
@@ -873,7 +1051,7 @@ include __DIR__ . '/includes/header.php';
         </form>
       <?php else: ?>
         <div class="auth-alert info" style="margin-bottom:0;">
-          <strong>Contributor Access View (FR-012):</strong> Only the Project Manager (<b><?= e($project['manager_name']) ?></b>) or an assigned Sub-Team Leader may send invitations.
+          <strong>Contributor Access View (FR-012):</strong> Only the Project Manager (<b><?= $project['manager_name'] ?></b>) or an assigned Sub-Team Leader may send invitations.
         </div>
       <?php endif; ?>
 
@@ -883,7 +1061,7 @@ include __DIR__ . '/includes/header.php';
           Quick Shareable Join Link
         </div>
         <div class="invite-link-input-group">
-          <input type="text" id="shareJoinLinkInput" readonly value="<?= e($joinLink) ?>" onclick="this.select()">
+          <input type="text" id="shareJoinLinkInput" readonly value="<?= $joinLink ?>" onclick="this.select()">
           <button type="button" class="copy-link-btn" id="copyJoinLinkBtn" onclick="InvitesView.copyJoinLink()">
             <span id="copyLinkBtnText">Copy Link</span>
           </button>
@@ -911,7 +1089,7 @@ include __DIR__ . '/includes/header.php';
             <option value="all">All Sub-Teams</option>
             <option value="general">General</option>
             <?php foreach ($subTeams as $st): ?>
-              <option value="<?= (int)$st['id'] ?>"><?= e($st['name']) ?></option>
+              <option value="<?= (int)$st['id'] ?>"><?= $st['name'] ?></option>
             <?php endforeach; ?>
           </select>
 
@@ -967,21 +1145,21 @@ include __DIR__ . '/includes/header.php';
             }
           ?>
             <div class="roster-item"
-                 data-subteam="<?= e($dataSubTeamAttr) ?>"
-                 data-search="<?= e($searchKey) ?>">
+                 data-subteam="<?= $dataSubTeamAttr ?>"
+                 data-search="<?= $searchKey ?>">
               <div class="roster-user-info">
-                <div class="dev-avatar" style="background:<?= e($m['avatar_color'] ?: '#5795d6') ?>;">
-                  <?= e(strtoupper(substr($m['name'] ?: 'D', 0, 1))) ?>
+                <div class="dev-avatar" style="background:<?= $m['avatar_color'] ?: '#5795d6' ?>;">
+                  <?= strtoupper(substr($m['name'] ?: 'D', 0, 1)) ?>
                 </div>
                 <div class="roster-user-text">
-                  <h4><?= e($m['name']) ?></h4>
-                  <p><?= e($m['email']) ?></p>
+                  <h4><?= $m['name'] ?></h4>
+                  <p><?= $m['email'] ?></p>
                 </div>
               </div>
 
               <div class="roster-badges">
                 <?php if ($mSubId): ?>
-                  <span class="subteam-pill <?= e($mTrackCls) ?>"><?= e($mSubName) ?></span>
+                  <span class="subteam-pill <?= $mTrackCls ?>"><?= $mSubName ?></span>
                 <?php else: ?>
                   <span class="card-subteam-pill is-general">General</span>
                 <?php endif; ?>
@@ -994,8 +1172,8 @@ include __DIR__ . '/includes/header.php';
                   <span class="role-tier-pill tier-member">Member</span>
                 <?php endif; ?>
 
-                <span class="role-badge <?= e($roleCls) ?>"><?= e($m['role']) ?></span>
-                <span class="<?= $statusBadgeClass ?>"><?= e($m['status']) ?></span>
+                <span class="role-badge <?= $roleCls ?>"><?= $m['role'] ?></span>
+                <span class="<?= $statusBadgeClass ?>"><?= $m['status'] ?></span>
 
                 <div class="roster-actions">
                   <?php if ($isPm && $isActive && (int)($m['user_id'] ?? 0) !== (int)$project['manager_id'] && !empty($subTeams)): ?>
@@ -1024,7 +1202,7 @@ include __DIR__ . '/includes/header.php';
                               $stSel = 'selected';
                           }
                         ?>
-                          <option value="<?= (int)$st['id'] ?>" <?= $stSel ?>><?= e($st['name']) ?></option>
+                          <option value="<?= (int)$st['id'] ?>" <?= $stSel ?>><?= $st['name'] ?></option>
                         <?php endforeach; ?>
                       </select>
                       <select name="access_role" title="Access Role">
@@ -1039,13 +1217,13 @@ include __DIR__ . '/includes/header.php';
                     <form method="POST" action="team.php?project_id=<?= $projectId ?>" style="display:inline;">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="resend_invite">
-                      <input type="hidden" name="email" value="<?= e($m['email']) ?>">
+                      <input type="hidden" name="email" value="<?= $m['email'] ?>">
                       <button type="submit" class="roster-btn" title="Resend invitation">Resend</button>
                     </form>
                   <?php endif; ?>
 
                   <?php if ($isPm && (int)($m['user_id'] ?? 0) !== $userId): ?>
-                    <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Remove <?= e(addslashes($m['name'])) ?> from project?');" style="display:inline;">
+                    <form method="POST" action="team.php?project_id=<?= $projectId ?>" onsubmit="return confirm('Remove <?= addslashes($m['name']) ?> from project?');" style="display:inline;">
                       <?= csrfField() ?>
                       <input type="hidden" name="action" value="remove_member">
                       <input type="hidden" name="member_id" value="<?= (int)$m['id'] ?>">

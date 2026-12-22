@@ -10,12 +10,12 @@ $userEmail = $user['email'];
 
 // Fetch accessible projects for #analyticsBoardSelect
 $stmtProjs = $pdo->prepare("
-    SELECT `id`, `title`, `manager_name`, `is_sample`
+    SELECT `id`, `title`, `manager_name`
     FROM `projects`
-    WHERE `manager_id` = ? OR `is_sample` = 1 OR `id` IN (
+    WHERE `manager_id` = ? OR `id` IN (
         SELECT `project_id` FROM `project_members` WHERE LOWER(`email`) = LOWER(?) AND `status` = 'active'
     )
-    ORDER BY `is_sample` DESC, `id` ASC
+    ORDER BY `id` ASC
 ");
 $stmtProjs->execute([$userId, $userEmail]);
 $accessibleProjects = $stmtProjs->fetchAll();
@@ -584,9 +584,9 @@ include __DIR__ . '/includes/header.php';
         <div class="eyebrow">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
           Lean &amp; Agile Flow Analytics
-          <span class="role-tier-pill tier-<?= e($roleCtx['tier']) ?>" style="margin-left:6px;"><?= e($roleCtx['badge']) ?></span>
+          <span class="role-tier-pill tier-<?= $roleCtx['tier'] ?>" style="margin-left:6px;"><?= $roleCtx['badge'] ?></span>
         </div>
-        <h2><?= e($project['title']) ?> &bull; Sprint Insights</h2>
+        <h2><?= $project['title'] ?> &bull; Sprint Insights</h2>
         <?php
           $scopedHint = '';
           if (!$isPm) {
@@ -604,7 +604,7 @@ include __DIR__ . '/includes/header.php';
                 $boardSelAttr = 'selected';
             }
           ?>
-            <option value="<?= (int)$ap['id'] ?>" <?= $boardSelAttr ?>><?= e($ap['title']) ?></option>
+            <option value="<?= (int)$ap['id'] ?>" <?= $boardSelAttr ?>><?= $ap['title'] ?></option>
           <?php endforeach; ?>
         </select>
 
@@ -635,7 +635,7 @@ include __DIR__ . '/includes/header.php';
                   $stOptSel = 'selected';
               }
             ?>
-              <option value="<?= $stId ?>" <?= $stOptSel ?>><?= e($st['name']) ?></option>
+              <option value="<?= $stId ?>" <?= $stOptSel ?>><?= $st['name'] ?></option>
             <?php endforeach; ?>
           </select>
         <?php endif; ?>
@@ -716,7 +716,7 @@ include __DIR__ . '/includes/header.php';
         <div class="kpi-top"><span>Blocked &amp; Escalated</span><span class="kpi-dot" id="kpiBlockedDot" style="background:<?= $blockedDotColor ?>;"></span></div>
         <div class="kpi-val" id="kpiBlockedVal"><?= (int)$k['blocked_alerts'] ?> <small style="font-size:16px; font-weight:700;"><?= $alertsWord ?></small></div>
         <div class="kpi-badge" id="kpiBlockedBadge" style="color:<?= $blockedBadgeColor ?>;"><span><?= $blockedBadgeText ?></span></div>
-        <div class="kpi-sub" id="kpiBlockedSub"><?= e($blockedSubText) ?></div>
+        <div class="kpi-sub" id="kpiBlockedSub"><?= $blockedSubText ?></div>
       </div>
     </section>
 
@@ -744,7 +744,7 @@ include __DIR__ . '/includes/header.php';
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h3><span>Sprint Burndown Progress</span> <span id="burndownPaceBadge" class="role-tier-pill tier-pm"><?= e($analyticsPayload['burndown']['pace_label']) ?></span></h3>
+                <h3><span>Sprint Burndown Progress</span> <span id="burndownPaceBadge" class="role-tier-pill tier-pm"><?= $analyticsPayload['burndown']['pace_label'] ?></span></h3>
                 <p id="burndownSubtitle">Ideal task burn line vs actual remaining sticky notes across <?= $timeframe ?> sprint days</p>
               </div>
               <div class="text-muted" style="font-size:12px; font-weight:700; display:flex; gap:14px;">
@@ -754,8 +754,8 @@ include __DIR__ . '/includes/header.php';
             </div>
             <div class="chart-container"><canvas id="burndownChartCanvas"></canvas></div>
             <div class="border-top-line text-muted" style="margin-top:14px; padding-top:10px; display:flex; justify-content:space-between; font-size:12px;">
-              <span>Projected Release: <b id="burndownProjectedRelease"><?= e($analyticsPayload['burndown']['projected_release']) ?></b></span>
-              <span>Velocity: <b id="burndownVelocity"><?= e($analyticsPayload['burndown']['velocity']) ?></b></span>
+              <span>Projected Release: <b id="burndownProjectedRelease"><?= $analyticsPayload['burndown']['projected_release'] ?></b></span>
+              <span>Velocity: <b id="burndownVelocity"><?= $analyticsPayload['burndown']['velocity'] ?></b></span>
             </div>
           </div>
 
@@ -782,14 +782,14 @@ include __DIR__ . '/includes/header.php';
 
             <div class="note-box note-yellow" id="pmNoteBanner">
               <div class="pm-note-header">
-                <div class="note-kicker" style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">✍️ PM Note &bull; <?= e($project['manager_name']) ?></div>
+                <div class="note-kicker" style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em;">✍️ PM Note &bull; <?= $project['manager_name'] ?></div>
                 <?php if ($isPm): ?>
                   <button type="button" class="pm-note-edit-btn" id="pmNoteEditToggleBtn" onclick="AnalyticsView.togglePmNoteEdit()">Edit Note</button>
                 <?php endif; ?>
               </div>
               <div id="pmNoteDisplay">
-                <p id="pmNoteText">&ldquo;<?= e($pmNoteDisplay) ?>&rdquo;</p>
-                <div style="text-align:right; font-size:10px; font-weight:700;"><?= e($project['title']) ?> Release Lead</div>
+                <p id="pmNoteText">&ldquo;<?= $pmNoteDisplay ?>&rdquo;</p>
+                <div style="text-align:right; font-size:10px; font-weight:700;"><?= $project['title'] ?> Release Lead</div>
               </div>
               <?php if ($isPm): ?>
                 <form method="POST" action="analytics.php?project_id=<?= $projectId ?>" id="pmNoteEditForm" style="display:none;">
@@ -797,8 +797,8 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="action" value="save_pm_note">
                   <input type="hidden" name="project_id" value="<?= $projectId ?>">
                   <input type="hidden" name="timeframe" value="<?= $timeframe ?>">
-                  <input type="hidden" name="sub_team" value="<?= e($subTeamFilter) ?>">
-                  <textarea name="pm_note" id="pmNoteInput" class="pm-note-textarea" rows="3" placeholder="Share sprint priorities or release notes..."><?= e($pmNoteDisplay) ?></textarea>
+                  <input type="hidden" name="sub_team" value="<?= $subTeamFilter ?>">
+                  <textarea name="pm_note" id="pmNoteInput" class="pm-note-textarea" rows="3" placeholder="Share sprint priorities or release notes..."><?= $pmNoteDisplay ?></textarea>
                   <div style="display:flex;justify-content:flex-end;gap:6px;">
                     <button type="button" class="button ghost" style="min-height:28px;font-size:11px;padding:0 10px;" onclick="AnalyticsView.togglePmNoteEdit()">Cancel</button>
                     <button type="submit" class="button primary" id="pmNoteSaveBtn" style="min-height:28px;font-size:11px;padding:0 12px;">Save PM Note</button>
@@ -870,13 +870,13 @@ include __DIR__ . '/includes/header.php';
               <?php if ($flaggedCard): ?>
                 <div class="note-box note-yellow" style="padding:14px;">
                   <div style="display:flex; justify-content:space-between; font-size:10px; font-weight:800; text-transform:uppercase;">
-                    <span id="blockerCardPill" style="background:#d9534f; color:#fff; padding:2px 6px; border-radius:6px;"><?= e($flaggedCard['priority']) ?> Priority</span>
+                    <span id="blockerCardPill" style="background:#d9534f; color:#fff; padding:2px 6px; border-radius:6px;"><?= $flaggedCard['priority'] ?> Priority</span>
                     <span>#TASK-<?= (int)$flaggedCard['id'] ?></span>
                   </div>
-                  <h4 style="font-size:14px; font-weight:800; margin:8px 0 4px;"><?= e($flaggedCard['title']) ?></h4>
-                  <p id="blockerCardDesc" style="font-size:11px; margin:0 0 8px; font-style:normal; line-height:1.4;"><?= e($flaggedCard['escalation_reason']) ?>.</p>
+                  <h4 style="font-size:14px; font-weight:800; margin:8px 0 4px;"><?= $flaggedCard['title'] ?></h4>
+                  <p id="blockerCardDesc" style="font-size:11px; margin:0 0 8px; font-style:normal; line-height:1.4;"><?= $flaggedCard['escalation_reason'] ?>.</p>
                   <div style="font-size:11px; font-weight:700; border-top:1px dashed rgba(60,60,50,0.2); padding-top:6px; display:flex; justify-content:space-between;">
-                    <span>Owner: <?= e($flaggedCard['locked_by_name'] ?: $project['manager_name']) ?></span>
+                    <span>Owner: <?= $flaggedCard['locked_by_name'] ?: $project['manager_name'] ?></span>
                     <span id="blockerCardFoot" style="color:#d9534f;">Active Warning</span>
                   </div>
                 </div>
@@ -885,7 +885,7 @@ include __DIR__ . '/includes/header.php';
                   <input type="hidden" name="action" value="resolve_blocker">
                   <input type="hidden" name="task_id" value="<?= (int)$flaggedCard['id'] ?>">
                   <input type="hidden" name="timeframe" value="<?= $timeframe ?>">
-                  <input type="hidden" name="sub_team" value="<?= e($subTeamFilter) ?>">
+                  <input type="hidden" name="sub_team" value="<?= $subTeamFilter ?>">
                   <button type="submit" id="resolveBlockerBtn" class="button primary" style="width:100%; margin-top:14px; font-size:12px;">
                     &check; Mark Reviewed &amp; Refresh Timer
                   </button>
@@ -940,8 +940,8 @@ include __DIR__ . '/includes/header.php';
                 ?>
                   <div class="roster-row" <?= $rowMarginStyle ?>>
                     <div>
-                      <strong><?= e($mr['name']) ?></strong>
-                      <div class="text-muted" style="font-size:10px;"><?= e($mr['role']) ?><?= $pendingTag ?></div>
+                      <strong><?= $mr['name'] ?></strong>
+                      <div class="text-muted" style="font-size:10px;"><?= $mr['role'] ?><?= $pendingTag ?></div>
                     </div>
                     <div style="text-align:right;">
                       <span class="text-primary" style="font-weight:800;"><?= (int)$mr['active'] ?> Active</span>

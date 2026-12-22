@@ -2,7 +2,7 @@
 /**
  * StickyFlow Invitation Review & Response Page (WP-04 / Member 4)
  * Pure Multi-Page XAMPP PHP (Zero JSON REST API) using full invitation-* editorial CSS tokens.
- * Implements FR-014 (?join= deep-link onboarding), FR-015 (Bell Alert & Demo Trigger), & FR-016 (Accept / Reject).
+ * Implements FR-014 (?join= deep-link onboarding), FR-015 (Bell Alerts), & FR-016 (Accept / Reject).
  */
 
 require_once __DIR__ . '/config/database.php';
@@ -17,32 +17,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrfOrFail('invitation_review.php', 'Back to Invitations');
     $action = $_POST['action'] ?? '';
     $referer = $_SERVER['HTTP_REFERER'] ?? 'dashboard.php';
-
-    if ($action === 'trigger_demo') {
-        $stmt = $pdo->prepare("
-            SELECT `id` FROM `projects`
-            WHERE `manager_id` = ? OR `is_sample` = 1 OR `id` IN (
-                SELECT `project_id` FROM `project_members` WHERE LOWER(`email`) = LOWER(?) AND `status` = 'active'
-            )
-            ORDER BY `is_sample` ASC, `id` DESC
-            LIMIT 1
-        ");
-        $stmt->execute([$userId, $userEmail]);
-        $projId = (int)$stmt->fetchColumn();
-        if ($projId) {
-            $stmtUp = $pdo->prepare("UPDATE `project_invitations` SET `status` = 'pending', `created_at` = NOW() WHERE `project_id` = ? AND LOWER(`recipient_email`) = LOWER(?)");
-            $stmtUp->execute([$projId, $userEmail]);
-            if ($stmtUp->rowCount() === 0) {
-                $pdo->prepare("
-                    INSERT INTO `project_invitations`
-                    (`project_id`, `sender_id`, `sender_name`, `recipient_email`, `role`, `duration`, `sprints`, `start_date`, `due_date`, `note`, `status`)
-                    VALUES (?, 1, 'Alex Morgan', ?, 'Frontend Engineer', '3 Months', '6 Bi-weekly Sprints', '2026-11-20', '2027-02-28', 'Hey! We really need your skills to polish the sticky-note drag-and-drop feel!', 'pending')
-                ")->execute([$projId, $userEmail]);
-            }
-            setFlash('Demo invitation triggered! Review below or via the bell.', 'success');
-        }
-        redirect('invitation_review.php');
-    }
 
     if ($action === 'mark_notifications_read') {
         $pdo->prepare("UPDATE `notifications` SET `is_read` = 1 WHERE `user_id` = ?")->execute([$userId]);
@@ -162,24 +136,51 @@ if ($invId > 0) {
         denyAccess('403 Forbidden • Invitation Access Denied', 'This invitation belongs to another user or could not be found.', 403, 'dashboard.php', 'Back to Projects');
     }
 } elseif ($joinProjId > 0) {
-    $stmtP = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ? LIMIT 1");
-    $stmtP->execute([$joinProjId]);
-    if ($proj = $stmtP->fetch()) {
-        $invitation = [
-            'id' => 0,
-            'project_id' => (int)$proj['id'],
-            'project_title' => $proj['title'],
-            'project_description' => $proj['description'],
-            'manager_name' => $proj['manager_name'],
-            'role' => 'Team Contributor',
-            'sub_team_name' => null,
-            'invited_access_role' => 'member',
-            'duration' => $proj['duration'] ?? '3 Months',
-            'sprints' => $proj['sprints'] ?? '6 Bi-weekly Sprints',
-            'start_date' => date('Y-m-d'),
-            'due_date' => $proj['due_date'] ?? '2027-02-28',
-            'note' => "You opened a shareable join link for {$proj['title']}. Accept below to join the workspace immediately.",
-        ];
+    $stmtPendingJoin = $pdo->prepare("
+        SELECT pi.*, p.title AS project_title, p.description AS project_description, p.manager_name, p.manager_id,
+               st.name AS sub_team_name, st.color AS sub_team_color
+        FROM `project_invitations` pi
+        JOIN `projects` p ON p.id = pi.project_id
+        LEFT JOIN `sub_teams` st ON st.id = pi.sub_team_id
+        WHERE pi.project_id = ? AND LOWER(pi.recipient_email) = LOWER(?) AND pi.status = 'pending'
+        ORDER BY pi.created_at DESC, pi.id DESC
+        LIMIT 1
+    ");
+    $stmtPendingJoin->execute([$joinProjId, $userEmail]);
+    $invitation = $stmtPendingJoin->fetch();
+
+    if (!$invitation) {
+        $stmtP = $pdo->prepare("SELECT * FROM `projects` WHERE `id` = ? LIMIT 1");
+        $stmtP->execute([$joinProjId]);
+        if ($proj = $stmtP->fetch()) {
+            $projDuration = '3 Months';
+            if (!empty($proj['duration'])) {
+                $projDuration = $proj['duration'];
+            }
+            $projSprints = '6 Bi-weekly Sprints';
+            if (!empty($proj['sprints'])) {
+                $projSprints = $proj['sprints'];
+            }
+            $projDueDate = '2027-02-28';
+            if (!empty($proj['due_date'])) {
+                $projDueDate = $proj['due_date'];
+            }
+            $invitation = [
+                'id' => 0,
+                'project_id' => (int)$proj['id'],
+                'project_title' => $proj['title'],
+                'project_description' => $proj['description'],
+                'manager_name' => $proj['manager_name'],
+                'role' => 'Team Contributor',
+                'sub_team_name' => null,
+                'invited_access_role' => 'member',
+                'duration' => $projDuration,
+                'sprints' => $projSprints,
+                'start_date' => date('Y-m-d'),
+                'due_date' => $projDueDate,
+                'note' => "You opened a shareable join link for {$proj['title']}. Accept below to join the workspace immediately.",
+            ];
+        }
     }
 } else {
     $stmt = $pdo->prepare("
@@ -212,24 +213,24 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-hero-top">
           <div class="invitation-hero-title">
             <div class="eyebrow">Workspace Invitation</div>
-            <h2><?= e($invitation['project_title']) ?></h2>
-            <p>Invited by <?= e($invitation['manager_name']) ?> (Project Manager) &bull; Role: <?= e($invitation['role']) ?></p>
+            <h2><?= $invitation['project_title'] ?></h2>
+            <p>Invited by <?= $invitation['manager_name'] ?> (Project Manager) &bull; Role: <?= $invitation['role'] ?></p>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
             <?php if (!empty($invitation['sub_team_name'])): ?>
-              <span class="subteam-pill <?= e(getTrackColorClass($invitation['sub_team_color'] ?? '')) ?>"><?= e($invitation['sub_team_name']) ?></span>
+              <span class="subteam-pill <?= getTrackColorClass($invitation['sub_team_color'] ?? '') ?>"><?= $invitation['sub_team_name'] ?></span>
             <?php endif; ?>
             <?php if (($invitation['invited_access_role'] ?? 'member') === 'leader'): ?>
               <span class="role-tier-pill tier-leader">&#9733; Sub-Team Leader</span>
             <?php endif; ?>
-            <span class="role-badge role-frontend"><?= e($invitation['role']) ?></span>
+            <span class="role-badge role-frontend"><?= $invitation['role'] ?></span>
             <span class="status-badge status-pending">Invitation Awaiting Response</span>
           </div>
         </div>
 
         <div class="invitation-desc-box">
           <span>Project Overview &amp; Description</span>
-          <p><?= e($invitation['project_description'] ?: 'No project description provided.') ?></p>
+          <p><?= $invitation['project_description'] ?: 'No project description provided.' ?></p>
         </div>
       </div>
 
@@ -237,15 +238,15 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-info-card">
           <div>
             <div class="eyebrow" style="margin-bottom:6px;">Project Duration</div>
-            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= e($invitation['duration'] ?: '3 Months') ?></div>
-            <p class="text-muted" style="margin:4px 0 0; font-size:12px;"><?= e($invitation['sprints'] ?: '6 Bi-weekly Sprints') ?></p>
+            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= $invitation['duration'] ?: '3 Months' ?></div>
+            <p class="text-muted" style="margin:4px 0 0; font-size:12px;"><?= $invitation['sprints'] ?: '6 Bi-weekly Sprints' ?></p>
           </div>
           <div class="border-top-line" style="margin-top:14px; padding-top:10px; font-size:12px; display:flex; flex-direction:column; gap:4px;">
             <div class="text-muted" style="display:flex; justify-content:space-between;">
-              <span>Kickoff:</span> <strong class="text-main"><?= e($invitation['start_date'] ?: date('Y-m-d')) ?></strong>
+              <span>Kickoff:</span> <strong class="text-main"><?= $invitation['start_date'] ?: date('Y-m-d') ?></strong>
             </div>
             <div class="text-muted" style="display:flex; justify-content:space-between;">
-              <span>Target Release:</span> <strong class="text-main"><?= e($invitation['due_date'] ?: '2027-02-28') ?></strong>
+              <span>Target Release:</span> <strong class="text-main"><?= $invitation['due_date'] ?: '2027-02-28' ?></strong>
             </div>
           </div>
         </div>
@@ -263,11 +264,11 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-info-card">
           <div>
             <div class="eyebrow" style="margin-bottom:6px; color:#5795d6;">Assigned Role &amp; Track</div>
-            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= e($invitation['role']) ?></div>
+            <div class="text-main" style="font:800 22px 'Manrope', sans-serif;"><?= $invitation['role'] ?></div>
             <p class="text-muted" style="margin:4px 0 0; font-size:12px;">
-              <?= e($trackSummaryText) ?>
+              <?= $trackSummaryText ?>
               &bull;
-              <?= e($roleTypeLabel) ?>
+              <?= $roleTypeLabel ?>
             </p>
           </div>
           <div class="border-top-line text-muted" style="margin-top:14px; padding-top:10px; font-size:12px; display:flex; flex-direction:column; gap:3px;">
@@ -280,9 +281,9 @@ include __DIR__ . '/includes/header.php';
         <div class="invitation-info-card note-tilt">
           <div>
             <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.06em; color:#7a5a07;">&bull; Note from PM</div>
-            <p>&ldquo;<?= e($invitation['note'] ?: 'Would love to collaborate on this release!') ?>&rdquo;</p>
+            <p>&ldquo;<?= $invitation['note'] ?: 'Would love to collaborate on this release!' ?>&rdquo;</p>
           </div>
-          <div style="text-align:right; font-size:11px; font-weight:700; color:#7a5a07;">&mdash; <?= e($invitation['manager_name']) ?> (PM)</div>
+          <div style="text-align:right; font-size:11px; font-weight:700; color:#7a5a07;">&mdash; <?= $invitation['manager_name'] ?> (PM)</div>
         </div>
       </div>
 
@@ -308,14 +309,9 @@ include __DIR__ . '/includes/header.php';
     <?php else: ?>
       <div class="panel-card" style="max-width:520px;margin:20px auto;text-align:center;padding:34px;">
         <h3 style="margin-top:0;">No Pending Invitations</h3>
-        <p class="text-muted" style="font-size:13px;">You do not have an open invitation right now. Trigger a demo invitation or return to your workspace.</p>
+        <p class="text-muted" style="font-size:13px;">You do not have an open invitation right now. Invitations sent to your email address will appear here automatically.</p>
         <div style="display:flex;gap:10px;justify-content:center;margin-top:16px;">
-          <a href="dashboard.php" class="button ghost">&larr; Back to Projects</a>
-          <form method="POST" action="invitation_review.php">
-            <?= csrfField() ?>
-            <input type="hidden" name="action" value="trigger_demo">
-            <button type="submit" class="button primary">Send Demo Invitation</button>
-          </form>
+          <a href="dashboard.php" class="button primary">&larr; Back to Projects</a>
         </div>
       </div>
     <?php endif; ?>
